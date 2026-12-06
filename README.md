@@ -8,7 +8,7 @@ nothing is uploaded anywhere: searches go straight from your machine to the
 source, and the files stay on your disk.
 
 ```
-Search  ->  tick the songs  ->  Convert  ->  Library  ->  Copy to USB
+Search  ->  click the songs  ->  they convert  ->  Library  ->  Copy to USB
 ```
 
 Five screens in the sidebar, in the order you use them: **Search** (the

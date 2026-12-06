@@ -4,8 +4,7 @@
 const state = {
   results: [],
   collections: [],
-  selected: new Set(),
-  lastClickedIndex: null,
+  queued: new Set(),
   jobs: new Map(),
   settings: null,
   profiles: [],
@@ -294,6 +293,7 @@ async function doSearch(event, query) {
   state.lastQuery = text;
   state.crumb = null;
   showView('search');
+  $('crumb').hidden = true;
   $('search-tabs').hidden = false;
   $('recent-block').hidden = true;
   document.querySelectorAll('[data-search-input]').forEach((input) => { input.value = text; });
@@ -311,8 +311,6 @@ async function doSearch(event, query) {
     });
     state.results = data.results || [];
     state.collections = data.collections || [];
-    state.selected.clear();
-    state.lastClickedIndex = null;
     renderResults();
     renderCollections();
     syncListLabels();
@@ -345,15 +343,11 @@ function currentSearchText() {
 function renderResults() {
   const host = $('results');
   host.textContent = '';
-  state.results.forEach((track, index) => {
+  state.results.forEach((track) => {
     const row = el('li', 'row selectable');
-    row.setAttribute('aria-selected', 'false');
 
     const lead = el('div', 'row-lead');
-    const box = el('input');
-    box.type = 'checkbox';
-    box.setAttribute('aria-label', 'Select ' + track.title);
-    lead.append(box, artFor(track));
+    lead.appendChild(artFor(track));
 
     const main = el('div', 'row-main');
     main.appendChild(el('div', 'row-title', track.title));
@@ -367,22 +361,49 @@ function renderResults() {
 
     const meta = el('div', 'row-meta');
     meta.appendChild(el('span', null, track.duration_label));
-    const add = el('button', 'icon-btn small primary');
-    add.type = 'button';
-    add.title = 'Convert this one now';
-    add.setAttribute('aria-label', 'Convert ' + track.title);
-    add.appendChild(svgIcon(PATHS.plus));
-    add.addEventListener('click', (ev) => { ev.stopPropagation(); queueTracks([track]); });
-    meta.appendChild(add);
+    meta.appendChild(addControl(track));
 
     row.append(lead, main, meta);
-    row.addEventListener('click', (ev) => {
-      if (ev.target !== box) ev.preventDefault();
-      handleRowClick(index, ev);
-    });
+    // The whole row is the target: there is only one thing to do with a
+    // search result, so there is no reason to aim for the small button.
+    row.addEventListener('click', () => queueTracks([track]));
+    markAdded(row, track);
     host.appendChild(row);
   });
-  syncSelectionUI();
+}
+
+function addControl(track) {
+  const add = el('button', 'icon-btn small primary');
+  add.type = 'button';
+  add.title = 'Convert this song';
+  add.setAttribute('aria-label', 'Convert ' + track.title);
+  add.appendChild(svgIcon(PATHS.plus));
+  add.addEventListener('click', (ev) => { ev.stopPropagation(); queueTracks([track]); });
+  return add;
+}
+
+/* A row that has been added says so and stops taking clicks, so the same
+   song cannot be queued four times by an impatient second press. */
+function markAdded(row, track) {
+  if (!state.queued.has(track.id)) return;
+  row.classList.add('is-added');
+  row.classList.remove('selectable');
+  const meta = row.querySelector('.row-meta');
+  const button = meta.querySelector('.icon-btn');
+  if (button) button.remove();
+  if (!meta.querySelector('.state')) {
+    const done = el('span', 'state done');
+    done.appendChild(svgIcon(PATHS.check));
+    done.appendChild(el('span', null, 'Added'));
+    meta.appendChild(done);
+  }
+}
+
+function refreshAddedRows() {
+  const rows = $('results').children;
+  state.results.forEach((track, index) => {
+    if (rows[index]) markAdded(rows[index], track);
+  });
 }
 
 function renderCollections() {
@@ -428,14 +449,17 @@ async function expandCollection(item) {
     const data = await api('/api/expand', { method: 'POST', body: JSON.stringify({ kind: item.kind, id: item.id }) });
     state.results = data.results || [];
     state.collections = [];
-    state.selected.clear();
-    state.lastClickedIndex = null;
     state.crumb = item;
     renderResults();
     renderCollections();
     syncListLabels();
     $('crumb').hidden = false;
     $('crumb-label').textContent = item.title + (item.artist && item.artist !== item.title ? ' · ' + item.artist : '');
+    // One button for "the whole record", which is the only bulk action a
+    // person actually asks for by name.
+    const addAll = $('btn-add-all');
+    addAll.hidden = state.results.length < 2;
+    addAll.textContent = 'Add all ' + state.results.length + ' songs';
     status.className = 'status';
     status.textContent = state.results.length + ' tracks';
   } catch (err) {
@@ -452,51 +476,18 @@ function syncListLabels() {
   $('collections-label').textContent = state.tab === 'artists' ? 'Artists' : 'Albums';
 }
 
-function handleRowClick(index, ev) {
-  const id = state.results[index].id;
-  if (ev.shiftKey && state.lastClickedIndex !== null) {
-    const [from, to] = [state.lastClickedIndex, index].sort((a, b) => a - b);
-    const turningOn = !state.selected.has(id);
-    for (let i = from; i <= to; i += 1) {
-      if (turningOn) state.selected.add(state.results[i].id);
-      else state.selected.delete(state.results[i].id);
-    }
-  } else if (state.selected.has(id)) {
-    state.selected.delete(id);
-  } else {
-    state.selected.add(id);
-  }
-  state.lastClickedIndex = index;
-  syncSelectionUI();
-}
-
-function syncSelectionUI() {
-  const rows = $('results').children;
-  state.results.forEach((track, index) => {
-    const row = rows[index];
-    if (!row) return;
-    const on = state.selected.has(track.id);
-    row.setAttribute('aria-selected', on ? 'true' : 'false');
-    row.querySelector('input').checked = on;
-  });
-  const count = state.selected.size;
-  $('selection-bar').hidden = state.results.length === 0;
-  $('select-count').textContent = count === 1 ? '1 selected' : count + ' selected';
-  $('btn-convert').disabled = count === 0;
-  $('btn-convert').textContent = count ? 'Convert ' + count + ' selected' : 'Convert selected';
-  const all = $('select-all');
-  all.checked = count > 0 && count === state.results.length;
-  all.indeterminate = count > 0 && count < state.results.length;
-}
-
 async function queueTracks(tracks) {
-  if (!tracks.length) return;
+  const fresh = tracks.filter((t) => !state.queued.has(t.id));
+  if (!fresh.length) return;
   try {
-    await api('/api/queue', { method: 'POST', body: JSON.stringify({ tracks }) });
-    toast('Queued ' + tracks.length + ' track' + (tracks.length === 1 ? '' : 's') + '.');
-    state.selected.clear();
-    syncSelectionUI();
-    showView('downloads');
+    await api('/api/queue', { method: 'POST', body: JSON.stringify({ tracks: fresh }) });
+    fresh.forEach((t) => state.queued.add(t.id));
+    refreshAddedRows();
+    // Adding one song should not throw the page away mid-browse, and the
+    // row saying "Added" is the whole confirmation - a toast per click just
+    // stacks up over the list. Adding a whole record is a deliberate
+    // "that's the lot", so follow that one through.
+    if (fresh.length > 1) showView('downloads');
   } catch (err) {
     toast('Could not queue that: ' + err.message, 'error');
   }
@@ -991,14 +982,9 @@ function wireEvents() {
     if (state.lastQuery) doSearch(null, state.lastQuery);
   });
 
-  $('btn-convert').addEventListener('click', async () => {
-    const tracks = state.results.filter((t) => state.selected.has(t.id));
+  $('btn-add-all').addEventListener('click', async () => {
+    const tracks = state.results.slice();
     await queueTracks(tracks);
-  });
-  $('select-all').addEventListener('change', (ev) => {
-    state.selected.clear();
-    if (ev.target.checked) state.results.forEach((t) => state.selected.add(t.id));
-    syncSelectionUI();
   });
 
   $('btn-cancel-all').addEventListener('click', () => api('/api/jobs/cancel-all', { method: 'POST' }).catch((e) => toast(e.message, 'error')));

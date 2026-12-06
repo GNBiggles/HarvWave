@@ -284,3 +284,7 @@ input:focus, select:focus { outline: none; border-bottom-color: var(--blue); }
   .row { gap: 10px; }
   .row-meta { gap: 12px; }
 }
+
+/* A result already sent to the queue: still readable, no longer a target. */
+.row.is-added .row-title, .row.is-added .row-sub { color: var(--faint); }
+.row.is-added .art { opacity: 0.5; }
