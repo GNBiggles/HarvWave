@@ -572,6 +572,38 @@ function renderQueue() {
   if (failed) summary.push(failed + ' failed');
   $('queue-summary').textContent = summary.join(' · ') || 'Nothing in the queue.';
   document.title = active ? 'HarvWave (' + active + ')' : 'HarvWave';
+  renderNavRing(jobs, active, failed);
+}
+
+const RING_LENGTH = 2 * Math.PI * 8;
+
+/* How far through the queue we are, as one number.
+   A job that has finished - or failed, or was skipped - is done with; a
+   running one counts for however far it has got. */
+function queueProgress(jobs) {
+  if (!jobs.length) return 0;
+  const total = jobs.reduce((sum, job) => {
+    if (job.state === 'running') return sum + (job.progress || 0);
+    return sum + (job.state === 'queued' ? 0 : 1);
+  }, 0);
+  return total / jobs.length;
+}
+
+function renderNavRing(jobs, active, failed) {
+  const ring = $('nav-ring');
+  // The ring is there to report work happening out of sight. Once the queue
+  // has stopped it has nothing to say, so it goes away rather than sitting
+  // at 100% as a permanent ornament.
+  //
+  // toggleAttribute, not .hidden: `hidden` is an HTMLElement property and
+  // this is an SVG element, so assigning to it sets a property nobody reads
+  // and leaves the attribute - and the ring - exactly as they were.
+  ring.toggleAttribute('hidden', active === 0);
+  if (active === 0) return;
+  const fraction = queueProgress(jobs);
+  $('nav-ring-fill').style.strokeDashoffset = String(RING_LENGTH * (1 - fraction));
+  ring.classList.toggle('is-failed', failed > 0);
+  ring.setAttribute('title', Math.round(fraction * 100) + '% converted');
 }
 
 function renderJob(job) {

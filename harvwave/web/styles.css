@@ -288,3 +288,17 @@ input:focus, select:focus { outline: none; border-bottom-color: var(--blue); }
 /* A result already sent to the queue: still readable, no longer a target. */
 .row.is-added .row-title, .row.is-added .row-sub { color: var(--faint); }
 .row.is-added .art { opacity: 0.5; }
+
+/* Conversion progress rides on the Downloads item: a ring that fills, so
+   work in the background needs no notification to announce itself. */
+.nav-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.nav-ring { width: 14px; height: 14px; flex: none; transform: rotate(-90deg); }
+.nav-ring circle { fill: none; stroke-width: 2.5; }
+.nav-ring-track { stroke: var(--line); }
+.nav-ring-fill {
+  stroke: var(--blue); stroke-linecap: round;
+  /* 2 * pi * r, with r = 8 */
+  stroke-dasharray: 50.27; stroke-dashoffset: 50.27;
+  transition: stroke-dashoffset 220ms ease;
+}
+.nav-ring.is-failed .nav-ring-fill { stroke: var(--red); }

@@ -15,7 +15,13 @@
 
     <nav class="nav" aria-label="Sections">
       <button class="nav-item is-active" data-view="search" type="button">Search</button>
-      <button class="nav-item" data-view="downloads" type="button">Downloads</button>
+      <button class="nav-item" data-view="downloads" type="button">
+        <span>Downloads</span>
+        <svg class="nav-ring" id="nav-ring" viewBox="0 0 20 20" aria-hidden="true" hidden>
+          <circle class="nav-ring-track" cx="10" cy="10" r="8"/>
+          <circle class="nav-ring-fill" id="nav-ring-fill" cx="10" cy="10" r="8"/>
+        </svg>
+      </button>
       <button class="nav-item" data-view="library" type="button">Library</button>
       <button class="nav-item" data-view="converter" type="button">Converter</button>
       <button class="nav-item" data-view="settings" type="button">Settings</button>
