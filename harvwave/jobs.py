@@ -12,7 +12,7 @@ from typing import Callable, Iterator
 
 from .config import Settings
 from .convert import ConvertError, convert_track
-from .matching import normalize
+from .collapse import recording_key
 from .sources.base import Track
 
 log = logging.getLogger(__name__)
@@ -72,19 +72,6 @@ class Job:
                 "url": self.track.url,
             },
         }
-
-
-def _recording_key(track: Track) -> str:
-    """Identifies a recording across sources: artist plus title, noise removed."""
-    artist = normalize(track.display_artist)
-    title = normalize(track.title)
-    if not title:
-        return ""
-    # YouTube titles are usually "Artist - Title"; strip the artist so they
-    # line up with a catalogue hit that keeps the two fields apart.
-    if artist and title.startswith(artist + " "):
-        title = title[len(artist) + 1:].strip()
-    return f"{artist}|{title}"
 
 
 class JobManager:
@@ -214,7 +201,7 @@ class JobManager:
         return ids
 
     def _find_twin(self, job: Job) -> Job | None:
-        key = _recording_key(job.track)
+        key = recording_key(job.track)
         if not key:
             return None
         for existing_id in self._order:
@@ -223,7 +210,7 @@ class JobManager:
                 continue
             if existing.state in {ERROR, CANCELLED}:
                 continue
-            if _recording_key(existing.track) == key:
+            if recording_key(existing.track) == key:
                 return existing
         return None
 

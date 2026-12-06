@@ -359,7 +359,10 @@ function renderResults() {
     main.appendChild(el('div', 'row-title', track.title));
     const sub = [track.display_artist];
     if (track.album) sub.push(track.album);
-    sub.push(providerLabel(track.provider));
+    // One row per song: say which source it comes from, and how many other
+    // sources had it, rather than repeating the song once per source.
+    const others = (track.extra && track.extra.alternates) || [];
+    sub.push(providerLabel(track.provider) + (others.length ? ` +${others.length} more` : ''));
     main.appendChild(el('div', 'row-sub', sub.filter(Boolean).join(' · ')));
 
     const meta = el('div', 'row-meta');

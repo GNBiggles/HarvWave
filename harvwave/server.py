@@ -22,6 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import __version__, config, library, localfiles, usb
+from .collapse import collapse
 from .jobs import JobManager
 from .quality import PROFILES, human_duration, tool_available
 from .sources import DEFAULT_PROVIDERS, PROVIDERS, SearchError
@@ -211,6 +212,10 @@ def search(req: SearchRequest) -> dict:
             bucket = results.get(name) or []
             if index < len(bucket):
                 interleaved.append(bucket[index])
+
+    # The same song from three sources is three identical-looking rows and
+    # one real choice, so fold them into one and pick the source here.
+    interleaved = collapse(interleaved, query_text=query)
 
     # The All tab also shows a few matching albums, so "I want that whole
     # record" is one click rather than twelve searches.

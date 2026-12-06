@@ -17,7 +17,9 @@ landing screen), **Downloads**, **Library**, **Converter** and **Settings**.
 ## What it does
 
 - **Search several sources at once** — YouTube, SoundCloud and the Apple Music
-  catalogue, side by side, with the source shown on each result. Tabs narrow it
+  catalogue, side by side. A song found on several sources is **one row**, not
+  three: HarvWave picks the source most likely to hand over a clean file and
+  takes the title, album and artwork from the catalogue entry. Tabs narrow it
   to tracks, albums or artists; opening an album lists its songs in order.
 - **Paste a link instead** — a YouTube video or playlist, a SoundCloud track or
   set, an Apple Music album or song link, or anything else yt-dlp supports.
