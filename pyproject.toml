@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "harvwave"
+version = "0.1.0"
+description = "Search music across sources, bulk-convert to car-ready MP3 without needless quality loss."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+  "yt-dlp>=2024.8.6",
+  "mutagen>=1.47",
+  "fastapi>=0.110",
+  "uvicorn[standard]>=0.29",
+  "requests>=2.31",
+  "Pillow>=10.0",
+  "python-multipart>=0.0.9",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+harvwave = "harvwave.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["harvwave*"]
+
+[tool.setuptools.package-data]
+harvwave = ["web/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

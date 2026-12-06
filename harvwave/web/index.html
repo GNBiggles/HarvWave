@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HarvWave</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="app">
+
+  <aside class="sidebar">
+    <div class="logo">
+      <svg class="logo-mark" viewBox="0 0 32 32" aria-hidden="true">
+        <g stroke="currentColor" stroke-width="2.6" stroke-linecap="round" fill="none">
+          <path d="M4 13v6"/><path d="M9 9v14"/><path d="M14 5v22"/>
+          <path d="M19 10v12"/><path d="M24 7v18"/><path d="M29 13v6"/>
+        </g>
+      </svg>
+      <span class="logo-text">Harv<em>Wave</em></span>
+    </div>
+
+    <nav class="nav" aria-label="Sections">
+      <button class="nav-item is-active" data-view="search" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
+        <span>Searcher</span>
+      </button>
+      <button class="nav-item" data-view="downloads" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/></svg>
+        <span>Downloads</span>
+        <em class="nav-badge" id="nav-badge" hidden>0</em>
+      </button>
+      <button class="nav-item" data-view="converter" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h11a4 4 0 0 1 0 8h-2"/><path d="M7 20l-3-3 3-3"/><path d="M20 15H9a4 4 0 0 1 0-8h2"/><path d="M17 4l3 3-3 3"/></svg>
+        <span>Converter</span>
+      </button>
+      <button class="nav-item" data-view="library" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="18" r="3"/><circle cx="18" cy="15" r="3"/><path d="M10 18V6l11-2v11"/></svg>
+        <span>Library</span>
+      </button>
+      <button class="nav-item" data-view="settings" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 14.6a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2v.2a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0-1.2-2.9H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.3-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 2.9-1.2V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.2a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.6 1.2z"/></svg>
+        <span>Settings</span>
+      </button>
+    </nav>
+
+    <div class="sidebar-foot">
+      <svg class="logo-mark small" viewBox="0 0 32 32" aria-hidden="true">
+        <g stroke="currentColor" stroke-width="3" stroke-linecap="round" fill="none">
+          <path d="M5 13v6"/><path d="M12 7v18"/><path d="M20 10v12"/><path d="M27 14v4"/>
+        </g>
+      </svg>
+      <div>
+        <strong>HarvWave</strong>
+        <small id="version-line">v0.1.0</small>
+      </div>
+    </div>
+  </aside>
+
+  <main class="content">
+
+    <!-- ------------------------------------------------ Searcher ------- -->
+    <section class="view is-active" id="view-search">
+      <div id="search-hero" class="hero">
+        <h1>Welcome to <em>HarvWave</em></h1>
+        <p class="hero-sub">Find a song anywhere, convert it to MP3, put it on your USB stick.</p>
+      </div>
+
+      <form id="search-form" class="searchbar" autocomplete="off">
+        <svg class="searchbar-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
+        <input id="search-input" type="search" name="q" required
+               placeholder="Search for a song, artist or album - or paste a link"
+               aria-label="Search for music">
+        <button class="btn btn-primary" type="submit">Search</button>
+      </form>
+      <div id="providers" class="chips" role="group" aria-label="Where to search"></div>
+      <p id="search-status" class="status" role="status"></p>
+
+      <div id="home-blocks">
+        <div class="cards">
+          <button class="card" type="button" data-view="search" data-focus="search">
+            <span class="card-icon blue"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg></span>
+            <strong>Searcher</strong>
+            <span>Find tracks on YouTube, SoundCloud and Apple Music at once.</span>
+          </button>
+          <button class="card" type="button" data-view="downloads">
+            <span class="card-icon green"><svg viewBox="0 0 24 24"><path d="M12 4v11"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/></svg></span>
+            <strong>Bulk download</strong>
+            <span>Tick as many songs as you like and convert them in one go.</span>
+          </button>
+          <button class="card" type="button" data-view="converter">
+            <span class="card-icon purple"><svg viewBox="0 0 24 24"><path d="M4 9h11a4 4 0 0 1 0 8h-2"/><path d="M7 20l-3-3 3-3"/><path d="M20 15H9a4 4 0 0 1 0-8h2"/><path d="M17 4l3 3-3 3"/></svg></span>
+            <strong>MP3 converter</strong>
+            <span>Convert music you already have, without losing quality.</span>
+          </button>
+          <button class="card" type="button" data-view="library">
+            <span class="card-icon blue"><svg viewBox="0 0 24 24"><circle cx="7" cy="18" r="3"/><circle cx="18" cy="15" r="3"/><path d="M10 18V6l11-2v11"/></svg></span>
+            <strong>Library &amp; USB</strong>
+            <span>Everything you have converted, ready to copy to the car.</span>
+          </button>
+        </div>
+
+        <section class="block" id="recent-searches-block" hidden>
+          <div class="block-head">
+            <h2>Recent searches</h2>
+            <button class="link" id="btn-clear-searches" type="button">Clear all</button>
+          </div>
+          <ul class="rows" id="recent-searches"></ul>
+        </section>
+
+        <section class="block" id="recent-activity-block" hidden>
+          <div class="block-head">
+            <h2>Recent activity</h2>
+            <button class="link" data-view="library" type="button">View all</button>
+          </div>
+          <ul class="rows" id="recent-activity"></ul>
+        </section>
+      </div>
+
+      <div id="results-block" hidden>
+        <div class="select-bar">
+          <label class="check"><input type="checkbox" id="select-all"> <span id="select-count">0 selected</span></label>
+          <div class="select-actions">
+            <label class="inline-field">
+              <span>Quality</span>
+              <select id="profile-quick"></select>
+            </label>
+            <button id="btn-convert" class="btn btn-primary" type="button" disabled>Convert selected</button>
+          </div>
+        </div>
+        <p id="profile-hint" class="hint"></p>
+        <ul id="results" class="results" aria-label="Search results"></ul>
+      </div>
+    </section>
+
+    <!-- ----------------------------------------------- Downloads ------- -->
+    <section class="view" id="view-downloads" hidden>
+      <div class="view-head">
+        <div>
+          <h1>Downloads</h1>
+          <p class="view-sub" id="queue-summary">Nothing in the queue.</p>
+        </div>
+        <div class="view-actions">
+          <button id="btn-cancel-all" class="btn btn-ghost" type="button">Stop all</button>
+          <button id="btn-clear" class="btn btn-ghost" type="button">Clear finished</button>
+        </div>
+      </div>
+      <ul id="queue" class="rows"></ul>
+      <p id="queue-empty" class="empty">
+        Nothing here yet. Search for music, tick the songs you want, then press Convert.
+      </p>
+    </section>
+
+    <!-- ----------------------------------------------- Converter ------- -->
+    <section class="view" id="view-converter" hidden>
+      <div class="view-head">
+        <div>
+          <h1>Converter</h1>
+          <p class="view-sub">Convert music you already have into car-ready MP3.</p>
+        </div>
+      </div>
+
+      <div id="dropzone" class="dropzone">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V5"/><path d="M7 10l5-5 5 5"/><path d="M4 19h16"/></svg>
+        <strong>Drag &amp; drop audio files here</strong>
+        <span>or</span>
+        <button class="btn btn-primary" id="btn-pick-files" type="button">Choose files</button>
+        <input type="file" id="file-input" multiple accept="audio/*,.flac,.m4a,.opus,.wav,.aiff,.wma,.ape,.wv" hidden>
+      </div>
+
+      <div class="block">
+        <div class="block-head"><h2>Or convert a whole folder</h2></div>
+        <div class="row-field">
+          <input id="folder-path" type="text" spellcheck="false"
+                 placeholder="/home/you/Music/FLACs  or  D:\Rips">
+          <button class="btn btn-ghost" id="btn-convert-folder" type="button">Convert folder</button>
+        </div>
+        <label class="check"><input type="checkbox" id="folder-recursive" checked> Include subfolders</label>
+        <p class="hint">Files are read where they are. Your originals are never moved or deleted.</p>
+      </div>
+
+      <div class="block">
+        <div class="block-head"><h2>Output</h2></div>
+        <div class="field-row">
+          <label class="field">
+            <span>Quality</span>
+            <select id="profile-converter"></select>
+          </label>
+          <label class="field">
+            <span>Saving to</span>
+            <input id="converter-output" type="text" readonly>
+          </label>
+        </div>
+        <p id="converter-hint" class="hint"></p>
+        <p id="converter-status" class="status"></p>
+      </div>
+    </section>
+
+    <!-- ------------------------------------------------- Library ------- -->
+    <section class="view" id="view-library" hidden>
+      <div class="view-head">
+        <div>
+          <h1>Library</h1>
+          <p class="view-sub" id="library-summary">Nothing converted yet.</p>
+        </div>
+        <div class="view-actions">
+          <input id="library-search" type="search" placeholder="Filter by song or artist" aria-label="Filter library">
+          <button id="btn-open-output" class="btn btn-ghost" type="button">Open folder</button>
+        </div>
+      </div>
+
+      <div class="library-grid">
+        <ul id="library-list" class="rows"></ul>
+
+        <section class="block usb-block">
+          <div class="block-head">
+            <h2>Copy to USB</h2>
+            <button id="btn-refresh-drives" class="link" type="button">Refresh</button>
+          </div>
+          <label class="field">
+            <span>Drive or folder</span>
+            <input id="usb-target" type="text" placeholder="/media/you/MUSIC or E:\">
+          </label>
+          <div id="usb-drives" class="drive-list"></div>
+          <div class="field-row">
+            <label class="field">
+              <span>Folder layout</span>
+              <select id="usb-layout"></select>
+            </label>
+            <label class="field">
+              <span>Subfolder</span>
+              <input id="usb-subfolder" type="text" value="Music">
+            </label>
+          </div>
+          <label class="check"><input type="checkbox" id="usb-number" checked> Number files 001, 002&hellip;</label>
+          <label class="check"><input type="checkbox" id="usb-playlist" checked> Write an .m3u playlist</label>
+          <label class="check"><input type="checkbox" id="usb-ascii" checked> Plain ASCII filenames</label>
+          <button id="btn-export" class="btn btn-primary full" type="button">Copy to USB</button>
+          <p id="usb-status" class="status"></p>
+        </section>
+      </div>
+      <p id="library-empty" class="empty">Nothing converted yet. Songs you convert will appear here.</p>
+    </section>
+
+    <!-- ------------------------------------------------ Settings ------- -->
+    <section class="view" id="view-settings" hidden>
+      <div class="view-head">
+        <div>
+          <h1>Settings</h1>
+          <p class="view-sub">These are saved on this computer and used for every conversion.</p>
+        </div>
+        <div class="view-actions">
+          <button id="btn-save-settings" class="btn btn-primary" type="button">Save changes</button>
+        </div>
+      </div>
+      <p id="settings-status" class="status"></p>
+
+      <div class="settings-grid">
+        <section class="block">
+          <div class="block-head"><h2>Quality</h2></div>
+          <label class="field">
+            <span>Output quality</span>
+            <select id="set-profile"></select>
+          </label>
+          <p id="set-profile-desc" class="hint"></p>
+          <label class="check"><input type="checkbox" id="set-artwork"> Embed cover art</label>
+          <label class="check"><input type="checkbox" id="set-gain"> Even out volume between tracks (tags only, audio untouched)</label>
+        </section>
+
+        <section class="block">
+          <div class="block-head"><h2>Files</h2></div>
+          <label class="field">
+            <span>Save converted files to</span>
+            <input id="set-output" type="text" spellcheck="false">
+          </label>
+          <label class="field">
+            <span>Filename pattern</span>
+            <input id="set-pattern" type="text" spellcheck="false">
+          </label>
+          <p class="hint">Fields you can use: <code>{artist}</code>, <code>{title}</code>, <code>{track}</code>.</p>
+          <label class="check"><input type="checkbox" id="set-ascii"> Plain ASCII filenames (safest on older stereos)</label>
+          <label class="check"><input type="checkbox" id="set-folder-artist"> One folder per artist</label>
+          <label class="check"><input type="checkbox" id="set-skip"> Skip songs already converted</label>
+        </section>
+
+        <section class="block">
+          <div class="block-head"><h2>Downloads</h2></div>
+          <div class="field-row">
+            <label class="field">
+              <span>Downloads at once</span>
+              <input id="set-concurrency" type="number" min="1" max="8">
+            </label>
+            <label class="field">
+              <span>Results per source</span>
+              <input id="set-limit" type="number" min="5" max="50">
+            </label>
+          </div>
+          <label class="field">
+            <span>Speed limit (KB/s, 0 = unlimited)</span>
+            <input id="set-ratelimit" type="number" min="0" step="64">
+          </label>
+          <label class="field">
+            <span>Use cookies from browser</span>
+            <select id="set-cookies">
+              <option value="">None</option>
+              <option value="firefox">Firefox</option>
+              <option value="chrome">Chrome</option>
+              <option value="chromium">Chromium</option>
+              <option value="edge">Edge</option>
+              <option value="brave">Brave</option>
+              <option value="safari">Safari</option>
+              <option value="vivaldi">Vivaldi</option>
+              <option value="opera">Opera</option>
+            </select>
+          </label>
+          <p class="hint">Only needed if a source asks HarvWave to prove it is not a bot.</p>
+          <label class="field">
+            <span>Apple Music catalogue country</span>
+            <input id="set-country" type="text" maxlength="2" spellcheck="false">
+          </label>
+        </section>
+
+        <section class="block">
+          <div class="block-head"><h2>This computer</h2></div>
+          <ul class="facts" id="health-facts"></ul>
+        </section>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<div id="toasts" class="toasts" aria-live="assertive"></div>
+<script src="/app.js"></script>
+</body>
+</html>

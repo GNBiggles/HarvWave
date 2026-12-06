@@ -1,0 +1,416 @@
+"""The local HarvWave server: JSON API plus the single-page UI.
+
+Binds to 127.0.0.1 by default. Nothing is uploaded anywhere - searches go
+straight from this machine to the source, and the files stay on this machine.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import uuid
+import platform
+import shutil
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import fields as dataclass_fields
+from pathlib import Path
+
+from fastapi import Body, FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import __version__, config, library, localfiles, usb
+from .jobs import JobManager
+from .quality import PROFILES, human_duration, tool_available
+from .sources import DEFAULT_PROVIDERS, PROVIDERS, SearchError
+from .sources import apple, ytdlp_search
+from .sources.base import Track
+
+log = logging.getLogger(__name__)
+WEB_DIR = Path(__file__).parent / "web"
+
+_settings = config.load()
+
+
+def get_settings() -> config.Settings:
+    return _settings
+
+
+jobs = JobManager(get_settings)
+app = FastAPI(title="HarvWave", version=__version__, docs_url=None, redoc_url=None)
+
+
+# --------------------------------------------------------------------------- #
+# request models
+# --------------------------------------------------------------------------- #
+
+class SearchRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=400)
+    providers: list[str] | None = None
+    limit: int | None = None
+
+
+class QueueRequest(BaseModel):
+    tracks: list[dict] = Field(default_factory=list)
+
+
+class ExportRequest(BaseModel):
+    target: str
+    layout: str = "flat"
+    number_prefix: bool = True
+    write_playlist: bool = True
+    subfolder: str = "Music"
+    ascii_only: bool = True
+    files: list[str] | None = None
+
+
+_TRACK_FIELDS = {f.name for f in dataclass_fields(Track)}
+
+
+def track_from_dict(data: dict) -> Track:
+    clean = {k: v for k, v in (data or {}).items() if k in _TRACK_FIELDS}
+    if not clean.get("id") or not clean.get("provider") or not clean.get("title"):
+        raise HTTPException(400, "A queued track needs at least id, provider and title.")
+    clean.setdefault("extra", {})
+    if not isinstance(clean["extra"], dict):
+        clean["extra"] = {}
+    return Track(**clean)
+
+
+# --------------------------------------------------------------------------- #
+# API
+# --------------------------------------------------------------------------- #
+
+@app.get("/api/health")
+def health() -> dict:
+    import yt_dlp
+
+    out_dir = Path(get_settings().output_dir).expanduser()
+    return {
+        "app": "HarvWave",
+        "version": __version__,
+        "ffmpeg": tool_available("ffmpeg"),
+        "ffprobe": tool_available("ffprobe"),
+        "yt_dlp": yt_dlp.version.__version__,
+        "python": platform.python_version(),
+        "platform": platform.system(),
+        "output_dir": str(out_dir),
+        "output_writable": _writable(out_dir),
+        "library_count": library.count(),
+    }
+
+
+def _writable(path: Path) -> bool:
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        probe = path / ".harvwave-write-test"
+        probe.write_text("ok")
+        probe.unlink()
+        return True
+    except OSError:
+        return False
+
+
+@app.get("/api/profiles")
+def profiles() -> dict:
+    return {
+        "profiles": [
+            {"key": p.key, "label": p.label, "description": p.description, "container": p.container}
+            for p in PROFILES.values()
+        ],
+        "providers": [{"key": k, "label": v["label"], "note": v["note"]} for k, v in PROVIDERS.items()],
+        "layouts": usb.LAYOUTS,
+    }
+
+
+@app.get("/api/settings")
+def read_settings() -> dict:
+    return get_settings().to_dict()
+
+
+@app.put("/api/settings")
+def write_settings(updates: dict = Body(...)) -> dict:
+    global _settings
+    candidate = _settings.merged(updates)
+    if candidate.profile not in PROFILES:
+        raise HTTPException(400, f"Unknown profile {candidate.profile!r}")
+    if candidate.usb_layout not in usb.LAYOUTS:
+        raise HTTPException(400, f"Unknown USB layout {candidate.usb_layout!r}")
+    bad = [p for p in candidate.providers if p not in PROVIDERS]
+    if bad:
+        raise HTTPException(400, f"Unknown provider(s): {', '.join(bad)}")
+    candidate.concurrency = max(1, min(int(candidate.concurrency), 8))
+    candidate.search_limit = max(5, min(int(candidate.search_limit), 50))
+
+    _settings = candidate
+    config.save(_settings)
+    out_dir = Path(_settings.output_dir).expanduser()
+    return {
+        "settings": _settings.to_dict(),
+        "output_writable": _writable(out_dir),
+        "output_dir": str(out_dir),
+    }
+
+
+@app.post("/api/search")
+def search(req: SearchRequest) -> dict:
+    settings = get_settings()
+    # An omitted list means "use my saved sources"; an explicitly empty list is
+    # a mistake worth reporting rather than quietly searching everything.
+    requested = req.providers if req.providers is not None else (settings.providers or DEFAULT_PROVIDERS)
+    providers = [p for p in requested if p in PROVIDERS]
+    if not providers:
+        raise HTTPException(400, "No usable providers selected.")
+    limit = req.limit or settings.search_limit
+    query = req.query.strip()
+
+    # A pasted link is not a search: expand it into its tracks instead.
+    if query.startswith(("http://", "https://")):
+        return _expand_link(query)
+
+    results: dict[str, list[Track]] = {}
+    errors: list[dict] = []
+    with ThreadPoolExecutor(max_workers=len(providers)) as pool:
+        futures = {
+            pool.submit(PROVIDERS[name]["search"], query, limit): name
+            for name in providers
+        }
+        for future, name in futures.items():
+            try:
+                results[name] = future.result(timeout=90)
+            except SearchError as exc:
+                errors.append({"provider": name, "error": str(exc)})
+            except Exception as exc:  # noqa: BLE001
+                errors.append({"provider": name, "error": f"{name} search failed: {exc}"})
+
+    # Interleave so the first screen shows every provider, not 20 of one.
+    interleaved: list[Track] = []
+    for index in range(limit):
+        for name in providers:
+            bucket = results.get(name) or []
+            if index < len(bucket):
+                interleaved.append(bucket[index])
+    return {
+        "query": query,
+        "results": [_track_payload(t) for t in interleaved],
+        "errors": errors,
+        "counts": {name: len(v) for name, v in results.items()},
+    }
+
+
+def _expand_link(url: str) -> dict:
+    try:
+        tracks = apple.expand_apple_url(url) if "music.apple.com" in url else ytdlp_search.expand_url(url)
+    except SearchError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {
+        "query": url,
+        "link": True,
+        "results": [_track_payload(t) for t in tracks],
+        "errors": [],
+        "counts": {"link": len(tracks)},
+    }
+
+
+def _track_payload(track: Track) -> dict:
+    data = track.to_dict()
+    data["duration_label"] = human_duration(track.duration)
+    data["display_artist"] = track.display_artist
+    return data
+
+
+@app.post("/api/queue")
+def enqueue(req: QueueRequest) -> dict:
+    if not req.tracks:
+        raise HTTPException(400, "Nothing to queue.")
+    tracks = [track_from_dict(t) for t in req.tracks]
+    ids = jobs.add(tracks)
+    return {"queued": len(ids), "ids": ids, **jobs.snapshot()}
+
+
+@app.get("/api/jobs")
+def list_jobs() -> dict:
+    return jobs.snapshot()
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+def cancel_job(job_id: str) -> dict:
+    if not jobs.cancel(job_id):
+        raise HTTPException(404, "That job is not running.")
+    return jobs.snapshot()
+
+
+@app.post("/api/jobs/{job_id}/retry")
+def retry_job(job_id: str) -> dict:
+    if not jobs.retry(job_id):
+        raise HTTPException(400, "Only failed or cancelled jobs can be retried.")
+    return jobs.snapshot()
+
+
+@app.post("/api/jobs/cancel-all")
+def cancel_all() -> dict:
+    return {"cancelled": jobs.cancel_all(), **jobs.snapshot()}
+
+
+@app.post("/api/jobs/clear")
+def clear_finished() -> dict:
+    return {"cleared": jobs.clear_finished(), **jobs.snapshot()}
+
+
+@app.get("/api/events")
+def events() -> StreamingResponse:
+    def generate():
+        for payload in jobs.stream():
+            yield f"data: {json.dumps(payload)}\n\n"
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"},
+    )
+
+
+@app.get("/api/usb/drives")
+def usb_drives() -> dict:
+    return {"drives": usb.list_removable_drives(), "layouts": usb.LAYOUTS}
+
+
+@app.post("/api/usb/export")
+def usb_export(req: ExportRequest) -> dict:
+    files = [Path(f) for f in req.files] if req.files else jobs.completed_paths()
+    if not files:
+        raise HTTPException(400, "Nothing converted yet to copy across.")
+    if req.layout not in usb.LAYOUTS:
+        raise HTTPException(400, f"Unknown layout {req.layout!r}")
+    try:
+        result = usb.export(
+            files, Path(req.target),
+            layout=req.layout,
+            number_prefix=req.number_prefix,
+            write_playlist=req.write_playlist,
+            subfolder=req.subfolder,
+            ascii_only=req.ascii_only,
+        )
+    except (FileNotFoundError, OSError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {
+        "copied": len(result.copied),
+        "skipped": len(result.skipped),
+        "failed": result.failed,
+        "playlist": result.playlist,
+        "bytes_copied": result.bytes_copied,
+        "warnings": result.warnings,
+        "target": result.target,
+    }
+
+
+@app.post("/api/open-folder")
+def open_folder(payload: dict = Body(default={})) -> dict:
+    """Open the output folder in the desktop's file manager."""
+    target = Path(payload.get("path") or get_settings().output_dir).expanduser()
+    if not target.exists():
+        raise HTTPException(404, f"{target} does not exist yet.")
+    system = platform.system()
+    opener = {"Darwin": "open", "Windows": "explorer"}.get(system, "xdg-open")
+    if not shutil.which(opener) and system != "Windows":
+        raise HTTPException(501, "No file manager available on this machine.")
+    try:
+        subprocess.Popen([opener, str(target)], start_new_session=True)
+    except OSError as exc:
+        raise HTTPException(500, f"Could not open the folder: {exc}") from exc
+    return {"opened": str(target)}
+
+
+@app.get("/api/library")
+def library_stats() -> dict:
+    return {"converted": library.count()}
+
+
+@app.get("/api/library/recent")
+def library_recent(limit: int = 8) -> dict:
+    return {"tracks": library.recent(limit)}
+
+
+@app.get("/api/library/tracks")
+def library_tracks(q: str = "", limit: int = 500) -> dict:
+    tracks = library.all_tracks(q, limit)
+    return {
+        "tracks": tracks,
+        "total_bytes": sum(t["size_bytes"] for t in tracks),
+        "count": len(tracks),
+    }
+
+
+class FolderRequest(BaseModel):
+    path: str
+    recursive: bool = True
+
+
+@app.post("/api/convert/folder")
+def convert_folder(req: FolderRequest) -> dict:
+    """Queue every audio file in a folder, converting them where they sit."""
+    try:
+        files = localfiles.scan_folder(Path(req.path), recursive=req.recursive)
+    except NotADirectoryError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(400, f"Could not read that folder: {exc}") from exc
+    if not files:
+        raise HTTPException(400, "No audio files in that folder.")
+    ids = jobs.add([localfiles.track_for_file(p) for p in files])
+    return {"queued": len(ids), "ids": ids}
+
+
+@app.post("/api/convert/files")
+async def convert_files(files: list[UploadFile] = File(...)) -> dict:
+    """Queue files dropped onto the Converter view.
+
+    The browser hands over the bytes rather than a path, so each one is written
+    to a scratch folder first and removed again once it has been converted.
+    """
+    if not files:
+        raise HTTPException(400, "No files were sent.")
+    staging = config.APP_DIR / f"upload-{uuid.uuid4().hex[:8]}"
+    staging.mkdir(parents=True, exist_ok=True)
+
+    tracks = []
+    rejected = []
+    for upload in files:
+        name = Path(upload.filename or "audio").name
+        if Path(name).suffix.lower() not in localfiles.AUDIO_SUFFIXES:
+            rejected.append(name)
+            await upload.close()
+            continue
+        destination = staging / name
+        try:
+            with destination.open("wb") as handle:
+                while chunk := await upload.read(1024 * 1024):
+                    handle.write(chunk)
+        finally:
+            await upload.close()
+        tracks.append(localfiles.track_for_file(destination, delete_after=True))
+
+    if not tracks:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise HTTPException(400, "None of those were audio files.")
+    ids = jobs.add(tracks)
+    return {"queued": len(ids), "ids": ids, "rejected": rejected}
+
+
+@app.exception_handler(SearchError)
+def search_error_handler(_request, exc: SearchError) -> JSONResponse:
+    return JSONResponse({"detail": str(exc)}, status_code=502)
+
+
+# --------------------------------------------------------------------------- #
+# UI (registered last so /api/* always wins)
+# --------------------------------------------------------------------------- #
+
+@app.get("/favicon.svg", include_in_schema=False)
+def favicon() -> FileResponse:
+    return FileResponse(WEB_DIR / "favicon.svg", media_type="image/svg+xml")
+
+
+if WEB_DIR.is_dir():
+    app.mount("/", StaticFiles(directory=str(WEB_DIR), html=True), name="web")
