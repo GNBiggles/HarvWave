@@ -39,6 +39,10 @@ class Settings:
     usb_layout: str = "flat"  # flat | artist | artist-album
     usb_number_prefix: bool = True
     usb_write_playlist: bool = True
+    # Off by default: a subfolder is only made when it is actually asked for,
+    # so files land on the stick exactly where the drive was pointed.
+    usb_use_subfolder: bool = False
+    usb_subfolder: str = "Music"  # the name to use when the option is on
 
     def merged(self, updates: dict) -> "Settings":
         known = {f.name for f in fields(self)}

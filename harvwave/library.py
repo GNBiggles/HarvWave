@@ -4,12 +4,15 @@ Used to skip re-downloading a track you already have on disk.
 """
 from __future__ import annotations
 
+import logging
 import sqlite3
 import threading
 import time
 from pathlib import Path
 
 from .config import APP_DIR
+
+log = logging.getLogger(__name__)
 
 DB_PATH = APP_DIR / "library.sqlite3"
 _lock = threading.Lock()
@@ -102,3 +105,77 @@ def _rows(clause: str, params: tuple) -> list[dict]:
 def count() -> int:
     with _lock, _connect() as conn:
         return int(conn.execute("SELECT COUNT(*) FROM converted").fetchone()[0])
+
+
+AUDIO_SUFFIXES = (".mp3",)
+
+
+def known_paths() -> set[str]:
+    with _lock, _connect() as conn:
+        return {row[0] for row in conn.execute("SELECT path FROM converted")}
+
+
+def rescan(folder: Path, limit: int = 5000) -> dict:
+    """Put MP3s that are on disk but missing from the record back in the Library.
+
+    The record is only a note of what has been converted, so a file that exists
+    but is not in it plays perfectly well and is simply invisible in the
+    Library. That happens after the record is deleted, or when files are copied
+    into the folder from somewhere else. This walks the folder and registers the
+    strays, taking the title and artist from each file's own tags.
+
+    Anything already recorded is left exactly as it is, so a second run changes
+    nothing.
+    """
+    # Local import: this is the only thing in here that needs a tag reader, and
+    # the record itself should not drag mutagen in on every start.
+    from .tags import read_mp3_summary
+
+    folder = Path(folder).expanduser()
+    if not folder.is_dir():
+        raise FileNotFoundError(f"{folder} is not a folder.")
+
+    # Compare resolved paths, case-folded, so a file recorded as C:\...\x.mp3
+    # is not added a second time as c:\...\x.mp3.
+    known: set[str] = set()
+    for recorded in known_paths():
+        try:
+            known.add(str(Path(recorded).resolve()).casefold())
+        except OSError:
+            continue
+
+    added = 0
+    already = 0
+    for path in sorted(folder.rglob("*")):
+        if added >= limit:
+            break
+        if path.suffix.lower() not in AUDIO_SUFFIXES or not path.is_file():
+            continue
+        try:
+            resolved = str(path.resolve())
+        except OSError:
+            continue
+        if resolved.casefold() in known:
+            already += 1
+            continue
+
+        title = ""
+        artist = ""
+        try:
+            summary = read_mp3_summary(path)
+            title = (summary.get("title") or "").strip()
+            artist = (summary.get("artist") or "").strip()
+        except Exception as exc:  # noqa: BLE001 - an unreadable tag is not fatal
+            log.debug("no readable tags on %s: %s", path, exc)
+        # A file with no title tag is still worth listing; its name is the
+        # best name anyone has for it.
+        if not title:
+            title = path.stem
+
+        # Keyed by the file, because a rescanned track has no source URL to key
+        # it to. That also means a second rescan recognises it and moves on.
+        remember(f"file:{resolved}", path, title=title, artist=artist, profile="rescan")
+        known.add(resolved.casefold())
+        added += 1
+
+    return {"folder": str(folder), "added": added, "already_known": already}

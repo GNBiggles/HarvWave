@@ -69,13 +69,55 @@ svg { width: 100%; height: 100%; }
 }
 .searchbar:focus-within { border-bottom-color: var(--blue); }
 .searchbar > svg { width: 17px; height: 17px; flex: none; stroke: var(--faint); stroke-width: 2; fill: none; stroke-linecap: round; }
-.searchbar input {
-  /* The bar itself draws the rule; the generic input underline would double it. */
-  flex: 1; min-width: 0; background: none; border: 0; border-bottom: 0; outline: none;
+.searchbar input[type="search"] {
+  /* The bar itself draws the rule. The generic input[type="search"] rule further
+     down sets an underline of its own and, being later in the file at equal
+     specificity, used to win and draw a second line just under this one - hence
+     the attribute selector here, which outranks it. */
+  flex: 1; min-width: 0; background: none; border: 0; outline: none;
   color: var(--text); font: inherit; font-size: 1rem; padding: 4px 0;
 }
 .searchbar input::placeholder { color: var(--faint); }
 .searchbar input::-webkit-search-cancel-button { filter: invert(0.6); }
+
+/* ------------------------------------------------- suggestions dropdown */
+/* Narrowing the phrase as it is typed, so the right song can be picked
+   without typing its full name and pressing Search. */
+.searchbar-wrap { position: relative; }
+.suggest {
+  position: absolute; left: 0; right: 0; top: calc(100% + 5px); z-index: 40;
+  background: #141b24; border: 1px solid var(--line); border-radius: 8px;
+  padding: 4px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.62);
+  max-height: min(58vh, 420px); overflow-y: auto; overscroll-behavior: contain;
+}
+.suggest-item {
+  display: flex; align-items: center; gap: 11px; width: 100%; text-align: left;
+  background: none; border: 0; border-radius: 6px; padding: 7px 9px;
+  color: var(--text); font: inherit; cursor: pointer;
+}
+/* Hover and keyboard selection look the same, so there is only ever one
+   highlighted row to reason about. */
+.suggest-item:hover, .suggest-item.is-active { background: #1b2430; }
+.suggest-item:focus-visible { outline: 0; background: #1b2430; }
+.suggest-item .art { width: 34px; height: 34px; border-radius: 4px; flex: none; }
+.suggest-item .art-empty { font-size: 0.8rem; }
+.suggest-main { min-width: 0; flex: 1; }
+.suggest-title { font-size: 0.9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.suggest-sub {
+  font-size: 0.76rem; color: var(--dim);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.suggest-kind {
+  flex: none; font-size: 0.68rem; letter-spacing: 0.04em; text-transform: uppercase;
+  color: var(--faint); border: 1px solid var(--line); border-radius: 3px; padding: 1px 5px;
+}
+.suggest-item.is-active .suggest-kind { color: var(--dim); }
+.suggest-hint {
+  display: flex; justify-content: space-between; gap: 10px;
+  font-size: 0.72rem; color: var(--faint); padding: 7px 10px 4px;
+  border-top: 1px solid var(--line-soft); margin-top: 3px;
+}
+.suggest-empty { font-size: 0.82rem; color: var(--faint); padding: 9px 10px; }
 
 /* --------------------------------------------------------------- bits */
 .btn {
@@ -131,6 +173,9 @@ svg { width: 100%; height: 100%; }
 .field { display: grid; gap: 5px; margin: 16px 0 0; max-width: 440px; }
 .field > span:first-child { font-size: 0.78rem; color: var(--dim); }
 .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; max-width: 440px; margin-top: 16px; }
+/* A field that belongs to the checkbox above it, indented so the pair reads
+   as one setting rather than two unrelated ones. */
+.field.nested { margin: 9px 0 0 25px; max-width: 300px; }
 .field-row .field { margin-top: 0; max-width: none; }
 input[type="text"], input[type="number"], input[type="search"], select {
   background: none; border: 0; border-bottom: 1px solid var(--line); border-radius: 0;
