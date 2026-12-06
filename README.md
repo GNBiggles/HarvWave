@@ -11,8 +11,8 @@ source, and the files stay on your disk.
 Search  ->  tick the songs  ->  Convert  ->  Library  ->  Copy to USB
 ```
 
-Six screens in the sidebar: **Home** (search box, shortcuts, recent activity),
-**Search**, **Downloads**, **Converter**, **Library** and **Settings**.
+Five screens in the sidebar, in the order you use them: **Search** (the
+landing screen), **Downloads**, **Library**, **Converter** and **Settings**.
 
 ## What it does
 

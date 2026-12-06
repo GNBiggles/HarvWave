@@ -13,7 +13,7 @@ const state = {
   layouts: {},
   activeProviders: new Set(),
   searching: false,
-  view: 'home',
+  view: 'search',
   tab: 'all',
   lastQuery: '',
   crumb: null,
@@ -122,7 +122,7 @@ async function boot() {
   refreshJobs();
   openEventStream();
   loadRecentActivity();
-  document.querySelector('#view-home [data-search-input]').focus();
+  document.querySelector('#view-search [data-search-input]').focus();
 }
 
 function renderHealth(health) {
@@ -151,7 +151,7 @@ function showView(name) {
     item.classList.toggle('is-active', item.dataset.view === name);
   });
   window.scrollTo({ top: 0 });
-  if (name === 'home') loadRecentActivity();
+  if (name === 'search' && !state.results.length && !state.collections.length) loadRecentActivity();
   if (name === 'library') { loadLibrary(); loadDrives(); }
   // The diagnostics were read at startup; refresh rather than show a count
   // that stopped being true several conversions ago.
@@ -294,6 +294,8 @@ async function doSearch(event, query) {
   state.lastQuery = text;
   state.crumb = null;
   showView('search');
+  $('search-tabs').hidden = false;
+  $('recent-block').hidden = true;
   document.querySelectorAll('[data-search-input]').forEach((input) => { input.value = text; });
 
   const status = $('search-status');
@@ -520,7 +522,7 @@ function openEventStream() {
       state.jobs.set(payload.job.id, payload.job);
       renderQueue();
       if (payload.job.state === 'done' && (!previous || previous.state !== 'done')) {
-        if (state.view === 'home') loadRecentActivity();
+        if (state.view === 'search') loadRecentActivity();
         if (state.view === 'library') loadLibrary();
       }
     } else if (payload.type === 'cleared') {
@@ -720,7 +722,7 @@ function libraryRow(track, onChange) {
 
 async function loadRecentActivity() {
   try {
-    const { tracks } = await api('/api/library/recent?limit=5');
+    const { tracks } = await api('/api/library/recent?limit=6');
     const host = $('recent-activity');
     host.textContent = '';
     $('recent-empty').hidden = tracks.length > 0;
