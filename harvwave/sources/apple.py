@@ -86,6 +86,65 @@ def search(query: str, limit: int = 20, country: str = "us") -> list[Track]:
     return [_to_track(item) for item in data.get("results", []) if item.get("wrapperType") == "track"]
 
 
+def _to_album(item: dict) -> dict:
+    """An album as the Albums tab shows it: not queueable until expanded."""
+    release = str(item.get("releaseDate") or "")
+    return {
+        "kind": "album",
+        "id": str(item.get("collectionId") or ""),
+        "title": (item.get("collectionName") or "Untitled album").strip(),
+        "artist": (item.get("artistName") or "").strip(),
+        "thumbnail": _artwork(item.get("artworkUrl100") or "", 300),
+        "artwork_url": _artwork(item.get("artworkUrl100") or "", 600),
+        "year": release[:4],
+        "genre": (item.get("primaryGenreName") or "").strip(),
+        "track_count": item.get("trackCount"),
+    }
+
+
+def _to_artist(item: dict) -> dict:
+    return {
+        "kind": "artist",
+        "id": str(item.get("artistId") or ""),
+        "title": (item.get("artistName") or "Unknown artist").strip(),
+        "artist": (item.get("artistName") or "").strip(),
+        "thumbnail": "",
+        "genre": (item.get("primaryGenreName") or "").strip(),
+    }
+
+
+def search_albums(query: str, limit: int = 20, country: str = "us") -> list[dict]:
+    data = _get(SEARCH_ENDPOINT, {
+        "term": query, "media": "music", "entity": "album",
+        "limit": max(1, min(limit, 50)), "country": country,
+    })
+    return [_to_album(i) for i in data.get("results", []) if i.get("collectionId")]
+
+
+def search_artists(query: str, limit: int = 20, country: str = "us") -> list[dict]:
+    data = _get(SEARCH_ENDPOINT, {
+        "term": query, "media": "music", "entity": "musicArtist",
+        "limit": max(1, min(limit, 50)), "country": country,
+    })
+    return [_to_artist(i) for i in data.get("results", []) if i.get("artistId")]
+
+
+def album_tracks(collection_id: str, country: str = "us") -> list[Track]:
+    """Every song on an album, in running order."""
+    data = _get(LOOKUP_ENDPOINT, {"id": collection_id, "entity": "song", "country": country})
+    tracks = [_to_track(i) for i in data.get("results", []) if i.get("wrapperType") == "track"]
+    tracks.sort(key=lambda t: ((t.disc_no or 1), (t.track_no or 0)))
+    return tracks
+
+
+def artist_tracks(artist_id: str, limit: int = 50, country: str = "us") -> list[Track]:
+    """An artist's songs, most prominent first."""
+    data = _get(LOOKUP_ENDPOINT, {
+        "id": artist_id, "entity": "song", "limit": max(1, min(limit, 200)), "country": country,
+    })
+    return [_to_track(i) for i in data.get("results", []) if i.get("wrapperType") == "track"]
+
+
 APPLE_URL_RE = re.compile(
     r"music\.apple\.com/(?P<country>[a-z]{2})?/?(?P<kind>album|song|artist|playlist)/[^/]*/?(?P<id>(pl\.)?[A-Za-z0-9.\-]+)",
     re.I,

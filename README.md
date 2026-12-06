@@ -8,19 +8,23 @@ nothing is uploaded anywhere: searches go straight from your machine to the
 source, and the files stay on your disk.
 
 ```
-Searcher  ->  tick the songs  ->  Convert  ->  Library  ->  Copy to USB
+Search  ->  tick the songs  ->  Convert  ->  Library  ->  Copy to USB
 ```
+
+Six screens in the sidebar: **Home** (search box, shortcuts, recent activity),
+**Search**, **Downloads**, **Converter**, **Library** and **Settings**.
 
 ## What it does
 
 - **Search several sources at once** — YouTube, SoundCloud and the Apple Music
-  catalogue, side by side, with the source shown on each result.
+  catalogue, side by side, with the source shown on each result. Tabs narrow it
+  to tracks, albums or artists; opening an album lists its songs in order.
 - **Paste a link instead** — a YouTube video or playlist, a SoundCloud track or
   set, an Apple Music album or song link, or anything else yt-dlp supports.
 - **Bulk select** — tick songs, shift-click to take a whole run of them, then
   convert the lot. The same song found on three sources is only converted once.
 - **Convert files you already own** — drop FLACs, WAVs or M4As on the Converter,
-  or point it at a folder. Your originals are never moved or deleted.
+  or point it at a folder with Browse. Your originals are never moved or deleted.
 - **Tags that car stereos actually read** — ID3v2.3, square cover art, track
   numbers, and filenames that survive a FAT32 stick.
 - **Copy to USB** — detects the drive, numbers the files so they play in order,

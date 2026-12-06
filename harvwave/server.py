@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import uuid
 import platform
 import shutil
@@ -49,6 +50,13 @@ class SearchRequest(BaseModel):
     query: str = Field(min_length=1, max_length=400)
     providers: list[str] | None = None
     limit: int | None = None
+    # all | tracks | albums | artists - the tabs above the results
+    tab: str = "all"
+
+
+class ExpandRequest(BaseModel):
+    kind: str  # album | artist
+    id: str
 
 
 class QueueRequest(BaseModel):
@@ -169,6 +177,18 @@ def search(req: SearchRequest) -> dict:
     if query.startswith(("http://", "https://")):
         return _expand_link(query)
 
+    # Albums and artists are catalogue concepts, so they come from Apple's
+    # catalogue; picking one expands it into tracks that can be queued.
+    if req.tab in ("albums", "artists"):
+        finder = apple.search_albums if req.tab == "albums" else apple.search_artists
+        try:
+            items = finder(query, limit, settings.apple_country)
+        except SearchError as exc:
+            return {"query": query, "tab": req.tab, "results": [],
+                    "errors": [{"provider": "applemusic", "error": str(exc)}], "counts": {}}
+        return {"query": query, "tab": req.tab, "collections": items,
+                "results": [], "errors": [], "counts": {req.tab: len(items)}}
+
     results: dict[str, list[Track]] = {}
     errors: list[dict] = []
     with ThreadPoolExecutor(max_workers=len(providers)) as pool:
@@ -191,12 +211,42 @@ def search(req: SearchRequest) -> dict:
             bucket = results.get(name) or []
             if index < len(bucket):
                 interleaved.append(bucket[index])
+
+    # The All tab also shows a few matching albums, so "I want that whole
+    # record" is one click rather than twelve searches.
+    collections: list[dict] = []
+    if req.tab == "all" and "applemusic" in providers:
+        try:
+            collections = apple.search_albums(query, 6, settings.apple_country)
+        except SearchError:
+            collections = []
+
     return {
         "query": query,
+        "tab": req.tab,
         "results": [_track_payload(t) for t in interleaved],
+        "collections": collections,
         "errors": errors,
         "counts": {name: len(v) for name, v in results.items()},
     }
+
+
+@app.post("/api/expand")
+def expand_collection(req: ExpandRequest) -> dict:
+    """Turn an album or artist from the catalogue into queueable tracks."""
+    country = get_settings().apple_country
+    try:
+        if req.kind == "album":
+            tracks = apple.album_tracks(req.id, country)
+        elif req.kind == "artist":
+            tracks = apple.artist_tracks(req.id, 50, country)
+        else:
+            raise HTTPException(400, f"Cannot expand {req.kind!r}.")
+    except SearchError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    if not tracks:
+        raise HTTPException(404, "Apple's catalogue returned no songs for that.")
+    return {"results": [_track_payload(t) for t in tracks]}
 
 
 def _expand_link(url: str) -> dict:
@@ -320,6 +370,56 @@ def open_folder(payload: dict = Body(default={})) -> dict:
     except OSError as exc:
         raise HTTPException(500, f"Could not open the folder: {exc}") from exc
     return {"opened": str(target)}
+
+
+@app.get("/api/browse")
+def browse(path: str = "") -> dict:
+    """List sub-folders, so the Browse button can walk the disk.
+
+    Folders only - no file contents are ever read or returned, and the server
+    is bound to localhost.
+    """
+    target = Path(path).expanduser() if path else Path.home()
+    try:
+        target = target.resolve()
+    except OSError as exc:
+        raise HTTPException(400, f"Cannot read {path}: {exc}") from exc
+    if not target.is_dir():
+        raise HTTPException(400, f"{target} is not a folder.")
+    try:
+        entries = sorted(
+            (p for p in target.iterdir() if p.is_dir() and not p.name.startswith(".")),
+            key=lambda p: p.name.lower(),
+        )
+    except PermissionError as exc:
+        raise HTTPException(403, f"No permission to read {target}.") from exc
+    except OSError as exc:
+        raise HTTPException(400, f"Cannot read {target}: {exc}") from exc
+    parent = str(target.parent) if target.parent != target else ""
+    return {
+        "path": str(target),
+        "parent": parent,
+        "writable": os.access(target, os.W_OK),
+        "folders": [{"name": p.name, "path": str(p)} for p in entries[:500]],
+        "home": str(Path.home()),
+    }
+
+
+@app.delete("/api/library/entry")
+def library_forget(key: str, delete_file: bool = False) -> dict:
+    """Drop a track from the library record, and optionally from disk."""
+    record = library.lookup(key)
+    if record is None:
+        raise HTTPException(404, "That track is not in the library.")
+    removed = False
+    if delete_file:
+        try:
+            Path(record["path"]).unlink(missing_ok=True)
+            removed = True
+        except OSError as exc:
+            raise HTTPException(400, f"Could not delete the file: {exc}") from exc
+    library.forget(key)
+    return {"forgotten": key, "file_deleted": removed}
 
 
 @app.get("/api/library")

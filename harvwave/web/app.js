@@ -3,6 +3,7 @@
 
 const state = {
   results: [],
+  collections: [],
   selected: new Set(),
   lastClickedIndex: null,
   jobs: new Map(),
@@ -12,11 +13,14 @@ const state = {
   layouts: {},
   activeProviders: new Set(),
   searching: false,
-  view: 'search',
-  recentSearches: [],
+  view: 'home',
+  tab: 'all',
+  lastQuery: '',
+  crumb: null,
+  browseTarget: null,
+  browsePath: '',
 };
 
-const RECENT_KEY = 'harvwave.recentSearches';
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => {
   const node = document.createElement(tag);
@@ -24,20 +28,28 @@ const el = (tag, cls, text) => {
   if (text !== undefined) node.textContent = text;
   return node;
 };
-const icon = (paths, cls) => {
+function svgIcon(paths, cls) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('aria-hidden', 'true');
   svg.innerHTML = paths;
-  const wrap = el('span', cls || 'row-icon');
-  wrap.appendChild(svg);
-  return wrap;
-};
+  if (cls) svg.setAttribute('class', cls);
+  return svg;
+}
 
-const ICONS = {
-  note: '<circle cx="7" cy="18" r="3"/><circle cx="18" cy="15" r="3"/><path d="M10 18V6l11-2v11"/>',
-  search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/>',
-  file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
+const PATHS = {
+  check: '<circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/>',
+  spinner: '<path d="M12 3a9 9 0 1 0 9 9"/>',
+  cross: '<circle cx="12" cy="12" r="9"/><path d="M15 9l-6 6"/><path d="M9 9l6 6"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 2"/>',
+  skip: '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>',
+  stop: '<rect x="7" y="7" width="10" height="10" rx="2"/>',
+  retry: '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v4.5h-4.5"/>',
+  plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
+  dots: '<circle cx="12" cy="5.5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="18.5" r="1.4"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  album: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2"/>',
+  artist: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.4 3.1-5.5 7-5.5s7 2.1 7 5.5"/>',
 };
 
 function toast(message, kind) {
@@ -83,7 +95,6 @@ function fmtWhen(seconds) {
 
 async function boot() {
   wireEvents();
-  loadRecentSearches();
   try {
     const [health, meta, settings] = await Promise.all([
       api('/api/health'), api('/api/profiles'), api('/api/settings'),
@@ -95,12 +106,12 @@ async function boot() {
     state.activeProviders = new Set(settings.providers);
     $('version-line').textContent = 'v' + health.version;
     renderHealth(health);
-    renderProviderChips();
-    renderProfileOptions();
+    renderProviderList();
+    renderFormatAndQuality();
+    renderConcurrencyOptions();
     renderLayoutOptions();
     fillSettingsForm();
     $('usb-target').value = settings.usb_target || '';
-    $('converter-output').value = settings.output_dir;
     if (!health.ffmpeg) {
       toast('ffmpeg was not found. HarvWave needs it to convert audio - see the README.', 'error');
     }
@@ -111,7 +122,7 @@ async function boot() {
   refreshJobs();
   openEventStream();
   loadRecentActivity();
-  $('search-input').focus();
+  document.querySelector('#view-home [data-search-input]').focus();
 }
 
 function renderHealth(health) {
@@ -135,165 +146,82 @@ function renderHealth(health) {
 
 function showView(name) {
   state.view = name;
-  document.querySelectorAll('.view').forEach((view) => {
-    view.hidden = view.id !== 'view-' + name;
-  });
+  document.querySelectorAll('.view').forEach((view) => { view.hidden = view.id !== 'view-' + name; });
   document.querySelectorAll('.nav-item').forEach((item) => {
     item.classList.toggle('is-active', item.dataset.view === name);
   });
-  window.scrollTo({ top: 0, behavior: 'auto' });
+  window.scrollTo({ top: 0 });
+  if (name === 'home') loadRecentActivity();
   if (name === 'library') { loadLibrary(); loadDrives(); }
-  if (name === 'search') loadRecentActivity();
-  // The diagnostics were read at startup; refresh them rather than show a
-  // count that stopped being true several conversions ago.
+  // The diagnostics were read at startup; refresh rather than show a count
+  // that stopped being true several conversions ago.
   if (name === 'settings') api('/api/health').then(renderHealth).catch(() => {});
 }
 
-/* ---------------------------------------------------------------- search */
+/* --------------------------------------------------------- format/quality */
 
-function loadRecentSearches() {
-  try {
-    state.recentSearches = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
-  } catch (_) {
-    state.recentSearches = [];
-  }
-  renderRecentSearches();
-}
+function mp3Profiles() { return state.profiles.filter((p) => p.container === 'mp3'); }
+function originalProfile() { return state.profiles.find((p) => p.container === 'source'); }
 
-function rememberSearch(query) {
-  state.recentSearches = [
-    { query, at: Date.now() / 1000 },
-    ...state.recentSearches.filter((r) => r.query !== query),
-  ].slice(0, 5);
-  try { localStorage.setItem(RECENT_KEY, JSON.stringify(state.recentSearches)); } catch (_) { /* private mode */ }
-  renderRecentSearches();
-}
-
-function renderRecentSearches() {
-  const host = $('recent-searches');
-  host.textContent = '';
-  $('recent-searches-block').hidden = state.recentSearches.length === 0;
-  state.recentSearches.forEach((entry) => {
-    const row = el('li', 'row clickable');
-    row.appendChild(icon(ICONS.search));
-    const main = el('div', 'row-main');
-    main.appendChild(el('div', 'row-title', entry.query));
-    row.appendChild(main);
-    row.appendChild(el('div', 'row-meta', fmtWhen(entry.at)));
-    row.addEventListener('click', () => {
-      $('search-input').value = entry.query;
-      doSearch(new Event('submit'));
-    });
-    host.appendChild(row);
-  });
-}
-
-async function loadRecentActivity() {
-  try {
-    const { tracks } = await api('/api/library/recent?limit=5');
-    const host = $('recent-activity');
-    host.textContent = '';
-    $('recent-activity-block').hidden = tracks.length === 0;
-    tracks.forEach((track) => {
-      const row = el('li', 'row');
-      row.appendChild(icon(ICONS.note));
-      const main = el('div', 'row-main');
-      main.appendChild(el('div', 'row-title', [track.artist, track.title].filter(Boolean).join(' - ') || track.name));
-      main.appendChild(el('div', 'row-sub', track.name));
-      row.appendChild(main);
-      const meta = el('div', 'row-meta');
-      const pill = el('span', 'pill done');
-      pill.appendChild(el('span', 'dot'));
-      pill.appendChild(el('span', null, 'Converted'));
-      meta.append(pill, el('span', null, fmtBytes(track.size_bytes)), el('span', null, fmtWhen(track.created_at)));
-      row.appendChild(meta);
-      host.appendChild(row);
-    });
-  } catch (_) { /* the panel is optional */ }
-}
-
-async function doSearch(event) {
-  if (event && event.preventDefault) event.preventDefault();
-  const query = $('search-input').value.trim();
-  if (!query || state.searching) return;
-  state.searching = true;
-  showView('search');
-  const status = $('search-status');
-  status.className = 'status';
-  status.textContent = '';
-  status.appendChild(el('span', 'spin'));
-  status.appendChild(el('span', null, ' Searching…'));
-
-  try {
-    const data = await api('/api/search', {
-      method: 'POST',
-      body: JSON.stringify({ query, providers: [...state.activeProviders] }),
-    });
-    state.results = data.results || [];
-    state.selected.clear();
-    state.lastClickedIndex = null;
-    renderResults();
-    rememberSearch(query);
-    $('home-blocks').hidden = true;
-    $('search-hero').hidden = true;
-    $('results-block').hidden = false;
-
-    const bits = [data.link ? state.results.length + ' track(s) from that link' : state.results.length + ' results'];
-    (data.errors || []).forEach((e) => bits.push(e.provider + ': ' + e.error));
-    status.className = 'status' + ((data.errors || []).length ? ' error' : '');
-    status.textContent = bits.join(' · ');
-    if (!state.results.length) status.textContent = 'Nothing found. Try different words, or paste a link.';
-  } catch (err) {
-    status.className = 'status error';
-    status.textContent = err.message;
-  } finally {
-    state.searching = false;
-  }
-}
-
-function renderProviderChips() {
-  const host = $('providers');
-  host.textContent = '';
-  state.providers.forEach((provider) => {
-    const chip = el('button', 'chip', provider.label);
-    chip.type = 'button';
-    chip.title = provider.note;
-    chip.setAttribute('aria-pressed', state.activeProviders.has(provider.key) ? 'true' : 'false');
-    chip.addEventListener('click', () => {
-      if (state.activeProviders.has(provider.key)) state.activeProviders.delete(provider.key);
-      else state.activeProviders.add(provider.key);
-      if (state.activeProviders.size === 0) {
-        state.activeProviders.add(provider.key);
-        toast('Keep at least one source switched on.', 'warn');
-      }
-      renderProviderChips();
-    });
-    host.appendChild(chip);
-  });
-}
-
-function renderProfileOptions() {
-  [$('profile-quick'), $('set-profile'), $('profile-converter')].forEach((select) => {
-    select.textContent = '';
-    state.profiles.forEach((profile) => {
-      const option = el('option', null, profile.label);
+function renderFormatAndQuality() {
+  const original = originalProfile();
+  [['format-select', 'quality-select'], ['set-format', 'set-quality']].forEach(([formatId, qualityId]) => {
+    const format = $(formatId);
+    const quality = $(qualityId);
+    format.textContent = '';
+    const mp3 = el('option', null, 'MP3');
+    mp3.value = 'mp3';
+    format.appendChild(mp3);
+    if (original) {
+      const keep = el('option', null, 'Keep original (no conversion)');
+      keep.value = 'original';
+      format.appendChild(keep);
+    }
+    quality.textContent = '';
+    mp3Profiles().forEach((profile) => {
+      const option = el('option', null, profile.label.replace(/^MP3 - /, ''));
       option.value = profile.key;
-      select.appendChild(option);
+      quality.appendChild(option);
     });
-    select.value = state.settings.profile;
   });
-  updateProfileHint();
+  syncFormatControls(state.settings.profile);
 }
 
-function describeProfile(key) {
-  const profile = state.profiles.find((p) => p.key === key);
-  return profile ? profile.description : '';
+function syncFormatControls(profileKey) {
+  const isOriginal = profileKey === (originalProfile() || {}).key;
+  [['format-select', 'quality-select'], ['set-format', 'set-quality']].forEach(([formatId, qualityId]) => {
+    $(formatId).value = isOriginal ? 'original' : 'mp3';
+    $(qualityId).disabled = isOriginal;
+    if (!isOriginal) $(qualityId).value = profileKey;
+  });
+  const description = (state.profiles.find((p) => p.key === profileKey) || {}).description || '';
+  $('converter-hint').textContent = description;
+  $('set-quality-desc').textContent = description;
 }
 
-function updateProfileHint() {
-  $('profile-hint').textContent = describeProfile($('profile-quick').value);
-  $('set-profile-desc').textContent = describeProfile($('set-profile').value);
-  $('converter-hint').textContent = describeProfile($('profile-converter').value);
+function profileFromControls(formatId, qualityId) {
+  if ($(formatId).value === 'original') return (originalProfile() || {}).key;
+  return $(qualityId).value;
+}
+
+async function applyProfile(profile) {
+  if (!profile || profile === state.settings.profile) {
+    syncFormatControls(state.settings.profile);
+    return;
+  }
+  const saved = await api('/api/settings', { method: 'PUT', body: JSON.stringify({ profile }) });
+  state.settings = saved.settings;
+  syncFormatControls(profile);
+}
+
+function renderConcurrencyOptions() {
+  const select = $('set-concurrency');
+  select.textContent = '';
+  for (let n = 1; n <= 8; n += 1) {
+    const option = el('option', null, String(n));
+    option.value = String(n);
+    select.appendChild(option);
+  }
 }
 
 function renderLayoutOptions() {
@@ -307,22 +235,49 @@ function renderLayoutOptions() {
   select.value = state.settings.usb_layout || 'flat';
 }
 
-/* Artwork is often missing. Show a placeholder rather than an empty box, and
-   swap to it if the image 404s or the source blocks hotlinking. */
-function makeThumb(track) {
-  const placeholder = () => {
-    const box = el('div', 'thumb thumb-empty');
+function renderProviderList() {
+  const host = $('providers');
+  host.textContent = '';
+  state.providers.forEach((provider) => {
+    const label = el('label', 'check');
+    const box = el('input');
+    box.type = 'checkbox';
+    box.checked = state.activeProviders.has(provider.key);
+    box.addEventListener('change', () => {
+      if (box.checked) state.activeProviders.add(provider.key);
+      else state.activeProviders.delete(provider.key);
+      if (state.activeProviders.size === 0) {
+        state.activeProviders.add(provider.key);
+        box.checked = true;
+        toast('Keep at least one source switched on.', 'warn');
+      }
+    });
+    label.append(box, el('span', null, provider.label));
+    label.title = provider.note;
+    host.appendChild(label);
+  });
+}
+
+/* ---------------------------------------------------------------- search */
+
+function artFor(item) {
+  const url = item.thumbnail || item.artwork_url;
+  if (!url) {
+    const box = el('div', 'art art-empty');
     box.setAttribute('aria-hidden', 'true');
     box.textContent = '♪';
     return box;
-  };
-  if (!track.thumbnail) return placeholder();
-  const img = el('img', 'thumb');
+  }
+  const img = el('img', 'art');
   img.loading = 'lazy';
   img.alt = '';
   img.referrerPolicy = 'no-referrer';
-  img.src = track.thumbnail;
-  img.addEventListener('error', () => { img.replaceWith(placeholder()); }, { once: true });
+  img.src = url;
+  img.addEventListener('error', () => {
+    const box = el('div', 'art art-empty');
+    box.textContent = '♪';
+    img.replaceWith(box);
+  }, { once: true });
   return img;
 }
 
@@ -331,29 +286,91 @@ const providerLabel = (key) => {
   return found ? found.label : key;
 };
 
+async function doSearch(event, query) {
+  if (event && event.preventDefault) event.preventDefault();
+  const text = (query !== undefined ? query : currentSearchText()).trim();
+  if (!text || state.searching) return;
+  state.searching = true;
+  state.lastQuery = text;
+  state.crumb = null;
+  showView('search');
+  document.querySelectorAll('[data-search-input]').forEach((input) => { input.value = text; });
+
+  const status = $('search-status');
+  status.className = 'status';
+  status.textContent = '';
+  status.appendChild(el('span', 'spin'));
+  status.appendChild(el('span', null, ' Searching…'));
+
+  try {
+    const data = await api('/api/search', {
+      method: 'POST',
+      body: JSON.stringify({ query: text, providers: [...state.activeProviders], tab: state.tab }),
+    });
+    state.results = data.results || [];
+    state.collections = data.collections || [];
+    state.selected.clear();
+    state.lastClickedIndex = null;
+    renderResults();
+    renderCollections();
+    syncListLabels();
+
+    const bits = [];
+    if (data.link) bits.push(state.results.length + ' track(s) from that link');
+    else if (state.results.length) bits.push(state.results.length + ' tracks');
+    if (state.collections.length) bits.push(state.collections.length + ' ' + (state.tab === 'artists' ? 'artists' : 'albums'));
+    (data.errors || []).forEach((e) => bits.push(e.provider + ': ' + e.error));
+    status.className = 'status' + ((data.errors || []).length ? ' error' : '');
+    status.textContent = bits.join(' · ');
+    if (!state.results.length && !state.collections.length) {
+      status.textContent = 'Nothing found. Try different words, or paste a link.';
+    }
+  } catch (err) {
+    status.className = 'status error';
+    status.textContent = err.message;
+  } finally {
+    state.searching = false;
+  }
+}
+
+function currentSearchText() {
+  const visible = document.querySelector('.view:not([hidden]) [data-search-input]');
+  if (visible && visible.value.trim()) return visible.value;
+  const any = [...document.querySelectorAll('[data-search-input]')].find((i) => i.value.trim());
+  return any ? any.value : '';
+}
+
 function renderResults() {
   const host = $('results');
   host.textContent = '';
   state.results.forEach((track, index) => {
-    const row = el('li', 'result');
+    const row = el('li', 'row selectable');
     row.setAttribute('aria-selected', 'false');
 
+    const lead = el('div', 'row-lead');
     const box = el('input');
     box.type = 'checkbox';
     box.setAttribute('aria-label', 'Select ' + track.title);
+    lead.append(box, artFor(track));
 
-    const main = el('div', 'result-main');
-    main.appendChild(el('div', 'result-title', track.title));
+    const main = el('div', 'row-main');
+    main.appendChild(el('div', 'row-title', track.title));
     const sub = [track.display_artist];
     if (track.album) sub.push(track.album);
-    if (track.uploader && track.uploader !== track.display_artist) sub.push(track.uploader);
-    main.appendChild(el('div', 'result-sub', sub.filter(Boolean).join(' · ')));
+    sub.push(providerLabel(track.provider));
+    main.appendChild(el('div', 'row-sub', sub.filter(Boolean).join(' · ')));
 
-    const meta = el('div', 'result-meta');
+    const meta = el('div', 'row-meta');
     meta.appendChild(el('span', null, track.duration_label));
-    meta.appendChild(el('span', 'tag ' + track.provider, providerLabel(track.provider)));
+    const add = el('button', 'icon-btn small primary');
+    add.type = 'button';
+    add.title = 'Convert this one now';
+    add.setAttribute('aria-label', 'Convert ' + track.title);
+    add.appendChild(svgIcon(PATHS.plus));
+    add.addEventListener('click', (ev) => { ev.stopPropagation(); queueTracks([track]); });
+    meta.appendChild(add);
 
-    row.append(box, makeThumb(track), main, meta);
+    row.append(lead, main, meta);
     row.addEventListener('click', (ev) => {
       if (ev.target !== box) ev.preventDefault();
       handleRowClick(index, ev);
@@ -361,6 +378,73 @@ function renderResults() {
     host.appendChild(row);
   });
   syncSelectionUI();
+}
+
+function renderCollections() {
+  const host = $('collections');
+  host.textContent = '';
+  state.collections.forEach((item) => {
+    const row = el('li', 'row selectable');
+    const lead = el('div', 'row-lead');
+    if (item.thumbnail) {
+      lead.appendChild(artFor(item));
+    } else {
+      const box = el('div', 'art art-empty');
+      box.appendChild(svgIcon(item.kind === 'artist' ? PATHS.artist : PATHS.album));
+      lead.appendChild(box);
+    }
+    const main = el('div', 'row-main');
+    main.appendChild(el('div', 'row-title', item.title));
+    const sub = [item.artist];
+    if (item.year) sub.push(item.year);
+    if (item.track_count) sub.push(item.track_count + ' tracks');
+    main.appendChild(el('div', 'row-sub', sub.filter(Boolean).join(' · ')));
+
+    const meta = el('div', 'row-meta');
+    meta.appendChild(el('span', null, item.kind === 'artist' ? 'Artist' : 'Album'));
+    const open = el('button', 'btn', 'Open');
+    open.type = 'button';
+    open.addEventListener('click', (ev) => { ev.stopPropagation(); expandCollection(item); });
+    meta.appendChild(open);
+
+    row.append(lead, main, meta);
+    row.addEventListener('click', () => expandCollection(item));
+    host.appendChild(row);
+  });
+}
+
+async function expandCollection(item) {
+  const status = $('search-status');
+  status.className = 'status';
+  status.textContent = '';
+  status.appendChild(el('span', 'spin'));
+  status.appendChild(el('span', null, ' Opening ' + item.title + '…'));
+  try {
+    const data = await api('/api/expand', { method: 'POST', body: JSON.stringify({ kind: item.kind, id: item.id }) });
+    state.results = data.results || [];
+    state.collections = [];
+    state.selected.clear();
+    state.lastClickedIndex = null;
+    state.crumb = item;
+    renderResults();
+    renderCollections();
+    syncListLabels();
+    $('crumb').hidden = false;
+    $('crumb-label').textContent = item.title + (item.artist && item.artist !== item.title ? ' · ' + item.artist : '');
+    status.className = 'status';
+    status.textContent = state.results.length + ' tracks';
+  } catch (err) {
+    status.className = 'status error';
+    status.textContent = err.message;
+  }
+}
+
+function syncListLabels() {
+  // Labels only earn their place when both kinds of result are listed.
+  const both = state.results.length > 0 && state.collections.length > 0;
+  $('results-label').hidden = !both;
+  $('collections-label').hidden = !both;
+  $('collections-label').textContent = state.tab === 'artists' ? 'Artists' : 'Albums';
 }
 
 function handleRowClick(index, ev) {
@@ -391,6 +475,7 @@ function syncSelectionUI() {
     row.querySelector('input').checked = on;
   });
   const count = state.selected.size;
+  $('selection-bar').hidden = state.results.length === 0;
   $('select-count').textContent = count === 1 ? '1 selected' : count + ' selected';
   $('btn-convert').disabled = count === 0;
   $('btn-convert').textContent = count ? 'Convert ' + count + ' selected' : 'Convert selected';
@@ -399,27 +484,17 @@ function syncSelectionUI() {
   all.indeterminate = count > 0 && count < state.results.length;
 }
 
-async function convertSelected() {
-  const tracks = state.results.filter((t) => state.selected.has(t.id));
+async function queueTracks(tracks) {
   if (!tracks.length) return;
   try {
-    await applyProfile($('profile-quick').value);
     await api('/api/queue', { method: 'POST', body: JSON.stringify({ tracks }) });
     toast('Queued ' + tracks.length + ' track' + (tracks.length === 1 ? '' : 's') + '.');
     state.selected.clear();
     syncSelectionUI();
     showView('downloads');
   } catch (err) {
-    toast('Could not queue those tracks: ' + err.message, 'error');
+    toast('Could not queue that: ' + err.message, 'error');
   }
-}
-
-async function applyProfile(profile) {
-  if (profile === state.settings.profile) return;
-  const saved = await api('/api/settings', { method: 'PUT', body: JSON.stringify({ profile }) });
-  state.settings = saved.settings;
-  [$('profile-quick'), $('set-profile'), $('profile-converter')].forEach((s) => { s.value = profile; });
-  updateProfileHint();
 }
 
 /* ----------------------------------------------------------------- queue */
@@ -445,7 +520,7 @@ function openEventStream() {
       state.jobs.set(payload.job.id, payload.job);
       renderQueue();
       if (payload.job.state === 'done' && (!previous || previous.state !== 'done')) {
-        if (state.view === 'search') loadRecentActivity();
+        if (state.view === 'home') loadRecentActivity();
         if (state.view === 'library') loadLibrary();
       }
     } else if (payload.type === 'cleared') {
@@ -459,13 +534,27 @@ function openEventStream() {
 const STAGE_LABEL = {
   queued: 'Waiting', starting: 'Starting', resolving: 'Finding audio',
   downloading: 'Downloading', converting: 'Converting', analysing: 'Analysing',
-  done: 'Converted', failed: 'Failed', cancelled: 'Stopped',
+  done: 'Downloaded', failed: 'Failed', cancelled: 'Stopped',
   skipped: 'Already had it', duplicate: 'Duplicate',
 };
 const STATE_CLASS = {
   queued: 'waiting', running: 'working', done: 'done',
   error: 'failed', cancelled: 'waiting', skipped: 'skipped',
 };
+const STATE_ICON = {
+  waiting: PATHS.clock, working: PATHS.spinner, done: PATHS.check,
+  failed: PATHS.cross, skipped: PATHS.skip,
+};
+
+function stateText(job) {
+  const kind = STATE_CLASS[job.state] || 'waiting';
+  const wrap = el('span', 'state ' + kind);
+  wrap.appendChild(svgIcon(STATE_ICON[kind] || PATHS.clock));
+  let label = STAGE_LABEL[job.stage] || job.state;
+  if (job.state === 'running' && job.progress) label += ' · ' + Math.round(job.progress * 100) + '%';
+  wrap.appendChild(el('span', null, label));
+  return wrap;
+}
 
 function renderQueue() {
   const host = $('queue');
@@ -481,9 +570,6 @@ function renderQueue() {
     host.appendChild(renderJob(job));
   });
 
-  const badge = $('nav-badge');
-  badge.hidden = active === 0;
-  badge.textContent = String(active);
   const summary = [];
   if (active) summary.push(active + ' in progress');
   if (done) summary.push(done + ' finished' + (bytes ? ' (' + fmtBytes(bytes) + ')' : ''));
@@ -494,7 +580,9 @@ function renderQueue() {
 
 function renderJob(job) {
   const row = el('li', 'row ' + (STATE_CLASS[job.state] || ''));
-  row.appendChild(icon(job.track.provider === 'file' ? ICONS.file : ICONS.note));
+  const lead = el('div', 'row-lead');
+  lead.appendChild(artFor(job.track));
+  row.appendChild(lead);
 
   const main = el('div', 'row-main');
   main.appendChild(el('div', 'row-title', job.track.title));
@@ -520,30 +608,124 @@ function renderJob(job) {
   row.appendChild(main);
 
   const meta = el('div', 'row-meta');
-  const pill = el('span', 'pill ' + (STATE_CLASS[job.state] || ''));
-  pill.appendChild(el('span', 'dot'));
-  pill.appendChild(el('span', null, STAGE_LABEL[job.stage] || job.state));
-  meta.appendChild(pill);
-  if (job.state === 'running' && job.progress) {
-    meta.appendChild(el('span', null, Math.round(job.progress * 100) + '%'));
-  }
+  meta.appendChild(stateText(job));
   if (job.size_bytes) meta.appendChild(el('span', null, fmtBytes(job.size_bytes)));
-
   if (job.state === 'running' || job.state === 'queued') {
-    meta.appendChild(actionButton('Stop', () => api('/api/jobs/' + job.id + '/cancel', { method: 'POST' })));
+    meta.appendChild(iconAction(PATHS.stop, 'Stop', () => api('/api/jobs/' + job.id + '/cancel', { method: 'POST' })));
   }
   if (job.state === 'error' || job.state === 'cancelled') {
-    meta.appendChild(actionButton('Try again', () => api('/api/jobs/' + job.id + '/retry', { method: 'POST' })));
+    meta.appendChild(iconAction(PATHS.retry, 'Try again', () => api('/api/jobs/' + job.id + '/retry', { method: 'POST' })));
   }
   row.appendChild(meta);
   return row;
 }
 
-function actionButton(label, action) {
-  const button = el('button', 'btn btn-ghost btn-sm', label);
+function iconAction(path, label, action) {
+  const button = el('button', 'icon-btn small');
   button.type = 'button';
-  button.addEventListener('click', () => action().catch((e) => toast(e.message, 'error')));
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.appendChild(svgIcon(path));
+  button.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    action().catch((e) => toast(e.message, 'error'));
+  });
   return button;
+}
+
+/* ----------------------------------------------------------- row menus */
+
+function closeMenus() {
+  document.querySelectorAll('.menu').forEach((menu) => menu.remove());
+}
+
+function dotMenu(items) {
+  const wrap = el('div', 'menu-wrap');
+  const button = el('button', 'icon-btn small bare');
+  button.type = 'button';
+  button.title = 'More';
+  button.setAttribute('aria-label', 'More actions');
+  button.appendChild(svgIcon(PATHS.dots));
+  button.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    const open = wrap.querySelector('.menu');
+    closeMenus();
+    if (open) return;
+    const menu = el('div', 'menu');
+    items.forEach(([label, action, danger]) => {
+      const entry = el('button', danger ? 'danger' : null, label);
+      entry.type = 'button';
+      entry.addEventListener('click', (e) => { e.stopPropagation(); closeMenus(); action(); });
+      menu.appendChild(entry);
+    });
+    wrap.appendChild(menu);
+  });
+  wrap.appendChild(button);
+  return wrap;
+}
+
+function trackMenu(track, onChange) {
+  return dotMenu([
+    ['Show in folder', () => api('/api/open-folder', {
+      method: 'POST',
+      body: JSON.stringify({ path: track.path.replace(/[\\/][^\\/]+$/, '') }),
+    }).catch((e) => toast(e.message, 'error'))],
+    ['Copy file path', async () => {
+      try {
+        await navigator.clipboard.writeText(track.path);
+        toast('Path copied.');
+      } catch (_) {
+        toast(track.path);
+      }
+    }],
+    ['Remove from library', async () => {
+      try {
+        await api('/api/library/entry?key=' + encodeURIComponent(track.key), { method: 'DELETE' });
+        toast('Removed from the library. The file is still on disk.');
+        onChange();
+      } catch (e) { toast(e.message, 'error'); }
+    }],
+    ['Delete the file', async () => {
+      try {
+        await api('/api/library/entry?key=' + encodeURIComponent(track.key) + '&delete_file=true', { method: 'DELETE' });
+        toast('File deleted.');
+        onChange();
+      } catch (e) { toast(e.message, 'error'); }
+    }, true],
+  ]);
+}
+
+function libraryRow(track, onChange) {
+  const row = el('li', 'row');
+  const lead = el('div', 'row-lead');
+  lead.appendChild(artFor(track));
+  row.appendChild(lead);
+
+  const main = el('div', 'row-main');
+  const heading = [track.artist, track.title].filter(Boolean).join(' - ') || track.name;
+  main.appendChild(el('div', 'row-title', heading));
+  const stem = track.name.replace(/\.[^.]+$/, '');
+  main.appendChild(el('div', 'row-sub', stem === heading ? track.name : track.name));
+  row.appendChild(main);
+
+  const meta = el('div', 'row-meta');
+  const state_ = el('span', 'state done');
+  state_.appendChild(svgIcon(PATHS.check));
+  state_.appendChild(el('span', null, 'Converted'));
+  meta.append(state_, el('span', null, fmtBytes(track.size_bytes)), el('span', null, fmtWhen(track.created_at)));
+  meta.appendChild(trackMenu(track, onChange));
+  row.appendChild(meta);
+  return row;
+}
+
+async function loadRecentActivity() {
+  try {
+    const { tracks } = await api('/api/library/recent?limit=5');
+    const host = $('recent-activity');
+    host.textContent = '';
+    $('recent-empty').hidden = tracks.length > 0;
+    tracks.forEach((track) => host.appendChild(libraryRow(track, loadRecentActivity)));
+  } catch (_) { /* the panel is optional */ }
 }
 
 /* ------------------------------------------------------------- converter */
@@ -559,7 +741,7 @@ async function uploadFiles(fileList) {
   const form = new FormData();
   files.forEach((file) => form.append('files', file, file.name));
   try {
-    await applyProfile($('profile-converter').value);
+    await applyProfile(profileFromControls('format-select', 'quality-select'));
     const result = await api('/api/convert/files', { method: 'POST', body: form });
     status.className = 'status ok';
     status.textContent = 'Queued ' + result.queued + ' file(s).';
@@ -576,7 +758,7 @@ async function convertFolder() {
   const status = $('converter-status');
   if (!path) {
     status.className = 'status error';
-    status.textContent = 'Type the folder you want to convert.';
+    status.textContent = 'Choose the folder you want to convert.';
     return;
   }
   status.className = 'status';
@@ -584,7 +766,7 @@ async function convertFolder() {
   status.appendChild(el('span', 'spin'));
   status.appendChild(el('span', null, ' Looking through that folder…'));
   try {
-    await applyProfile($('profile-converter').value);
+    await applyProfile(profileFromControls('format-select', 'quality-select'));
     const result = await api('/api/convert/folder', {
       method: 'POST',
       body: JSON.stringify({ path, recursive: $('folder-recursive').checked }),
@@ -611,23 +793,9 @@ async function loadLibrary() {
       ? data.count + ' track' + (data.count === 1 ? '' : 's') + ' · ' + fmtBytes(data.total_bytes)
       : 'Nothing converted yet.';
     if (!data.tracks.length && query) {
-      host.appendChild(el('p', 'empty', 'Nothing matches "' + query + '".'));
+      host.appendChild(el('li', 'empty', 'Nothing matches "' + query + '".'));
     }
-    data.tracks.forEach((track) => {
-      const row = el('li', 'row');
-      row.appendChild(icon(ICONS.note));
-      const main = el('div', 'row-main');
-      const heading = [track.artist, track.title].filter(Boolean).join(' - ') || track.name;
-      main.appendChild(el('div', 'row-title', heading));
-      // The filename usually repeats the heading; show it only when it differs.
-      const stem = track.name.replace(/\.[^.]+$/, '');
-      main.appendChild(el('div', 'row-sub', stem === heading ? describeProfile(track.profile) : track.name));
-      row.appendChild(main);
-      const meta = el('div', 'row-meta');
-      meta.append(el('span', null, fmtBytes(track.size_bytes)), el('span', null, fmtWhen(track.created_at)));
-      row.appendChild(meta);
-      host.appendChild(row);
-    });
+    data.tracks.forEach((track) => host.appendChild(libraryRow(track, loadLibrary)));
   } catch (err) {
     toast('Could not read the library: ' + err.message, 'error');
   }
@@ -639,7 +807,7 @@ async function loadDrives() {
     const host = $('usb-drives');
     host.textContent = '';
     if (!data.drives.length) {
-      host.appendChild(el('p', 'hint', 'No removable drive spotted. Plug the stick in and press Refresh, or type the path above.'));
+      host.appendChild(el('p', 'hint', 'No removable drive spotted. Plug the stick in and press Refresh, or use Browse.'));
       return;
     }
     data.drives.forEach((drive) => {
@@ -664,7 +832,7 @@ async function exportToUsb() {
   const status = $('usb-status');
   if (!target) {
     status.className = 'status error';
-    status.textContent = 'Pick a drive or type a folder path first.';
+    status.textContent = 'Pick a drive or choose a folder first.';
     return;
   }
   status.className = 'status';
@@ -696,11 +864,52 @@ async function exportToUsb() {
   }
 }
 
+/* -------------------------------------------------------- folder picker */
+
+async function openBrowser(inputId) {
+  state.browseTarget = inputId;
+  const start = $(inputId).value.trim();
+  $('browse-modal').hidden = false;
+  await loadBrowse(start);
+}
+
+async function loadBrowse(path) {
+  const list = $('browse-list');
+  list.textContent = '';
+  list.appendChild(el('li', 'empty', 'Loading…'));
+  try {
+    const data = await api('/api/browse?path=' + encodeURIComponent(path || ''));
+    state.browsePath = data.path;
+    $('browse-path').textContent = data.path + (data.writable ? '' : '  (read only)');
+    $('browse-up').disabled = !data.parent;
+    $('browse-up').dataset.parent = data.parent || '';
+    list.textContent = '';
+    if (!data.folders.length) {
+      list.appendChild(el('li', 'empty', 'No sub-folders here.'));
+      return;
+    }
+    data.folders.forEach((folder) => {
+      const row = el('li', 'row selectable');
+      const lead = el('div', 'row-lead');
+      const box = el('div', 'art art-empty');
+      box.appendChild(svgIcon(PATHS.folder));
+      lead.appendChild(box);
+      const main = el('div', 'row-main');
+      main.appendChild(el('div', 'row-title', folder.name));
+      row.append(lead, main, el('div', 'row-meta'));
+      row.addEventListener('click', () => loadBrowse(folder.path));
+      list.appendChild(row);
+    });
+  } catch (err) {
+    list.textContent = '';
+    list.appendChild(el('li', 'empty', err.message));
+  }
+}
+
 /* -------------------------------------------------------------- settings */
 
 function fillSettingsForm() {
   const s = state.settings;
-  $('set-profile').value = s.profile;
   $('set-output').value = s.output_dir;
   $('set-pattern').value = s.naming_pattern;
   $('set-ascii').checked = s.ascii_filenames;
@@ -708,17 +917,17 @@ function fillSettingsForm() {
   $('set-artwork').checked = s.embed_artwork;
   $('set-gain').checked = s.write_gain_tags;
   $('set-skip').checked = s.skip_existing;
-  $('set-concurrency').value = s.concurrency;
+  $('set-concurrency').value = String(s.concurrency);
   $('set-limit').value = s.search_limit;
   $('set-ratelimit').value = s.rate_limit_kbps;
   $('set-cookies').value = s.cookies_from_browser || '';
   $('set-country').value = s.apple_country;
-  updateProfileHint();
+  syncFormatControls(s.profile);
 }
 
 async function saveSettings() {
   const updates = {
-    profile: $('set-profile').value,
+    profile: profileFromControls('set-format', 'set-quality'),
     output_dir: $('set-output').value.trim(),
     naming_pattern: $('set-pattern').value.trim() || '{artist} - {title}',
     ascii_filenames: $('set-ascii').checked,
@@ -737,10 +946,7 @@ async function saveSettings() {
   try {
     const result = await api('/api/settings', { method: 'PUT', body: JSON.stringify(updates) });
     state.settings = result.settings;
-    $('profile-quick').value = state.settings.profile;
-    $('profile-converter').value = state.settings.profile;
-    $('converter-output').value = state.settings.output_dir;
-    updateProfileHint();
+    syncFormatControls(state.settings.profile);
     status.className = result.output_writable ? 'status ok' : 'status error';
     status.textContent = result.output_writable
       ? 'Saved.'
@@ -758,28 +964,47 @@ function wireEvents() {
   document.querySelectorAll('[data-view]').forEach((node) => {
     node.addEventListener('click', () => {
       showView(node.dataset.view);
-      if (node.dataset.focus === 'search') $('search-input').focus();
+      if (node.dataset.focus) {
+        const input = document.querySelector('#view-search [data-search-input]');
+        if (input) input.focus();
+      }
     });
   });
+  document.querySelectorAll('[data-search-form]').forEach((form) => {
+    form.addEventListener('submit', doSearch);
+  });
+  document.querySelectorAll('.tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('is-active', t === tab));
+      state.tab = tab.dataset.tab;
+      $('crumb').hidden = true;
+      if (state.lastQuery) doSearch(null, state.lastQuery);
+    });
+  });
+  $('btn-back').addEventListener('click', () => {
+    $('crumb').hidden = true;
+    if (state.lastQuery) doSearch(null, state.lastQuery);
+  });
 
-  $('search-form').addEventListener('submit', doSearch);
-  $('btn-convert').addEventListener('click', convertSelected);
-  $('profile-quick').addEventListener('change', updateProfileHint);
-  $('set-profile').addEventListener('change', updateProfileHint);
-  $('profile-converter').addEventListener('change', updateProfileHint);
+  $('btn-convert').addEventListener('click', async () => {
+    const tracks = state.results.filter((t) => state.selected.has(t.id));
+    await queueTracks(tracks);
+  });
   $('select-all').addEventListener('change', (ev) => {
     state.selected.clear();
     if (ev.target.checked) state.results.forEach((t) => state.selected.add(t.id));
     syncSelectionUI();
   });
-  $('btn-clear-searches').addEventListener('click', () => {
-    state.recentSearches = [];
-    try { localStorage.removeItem(RECENT_KEY); } catch (_) { /* ignore */ }
-    renderRecentSearches();
-  });
 
   $('btn-cancel-all').addEventListener('click', () => api('/api/jobs/cancel-all', { method: 'POST' }).catch((e) => toast(e.message, 'error')));
   $('btn-clear').addEventListener('click', () => api('/api/jobs/clear', { method: 'POST' }).catch((e) => toast(e.message, 'error')));
+
+  ['format-select', 'quality-select'].forEach((id) => {
+    $(id).addEventListener('change', () => syncFormatControls(profileFromControls('format-select', 'quality-select')));
+  });
+  ['set-format', 'set-quality'].forEach((id) => {
+    $(id).addEventListener('change', () => syncFormatControls(profileFromControls('set-format', 'set-quality')));
+  });
 
   const dropzone = $('dropzone');
   $('btn-pick-files').addEventListener('click', () => $('file-input').click());
@@ -801,23 +1026,39 @@ function wireEvents() {
   window.addEventListener('drop', (ev) => ev.preventDefault());
   $('btn-convert-folder').addEventListener('click', convertFolder);
 
+  $('btn-browse-folder').addEventListener('click', () => openBrowser('folder-path'));
+  $('btn-browse-usb').addEventListener('click', () => openBrowser('usb-target'));
+  $('btn-browse-output').addEventListener('click', () => openBrowser('set-output'));
+  $('browse-close').addEventListener('click', () => { $('browse-modal').hidden = true; });
+  $('browse-up').addEventListener('click', (ev) => loadBrowse(ev.currentTarget.dataset.parent));
+  $('browse-choose').addEventListener('click', () => {
+    if (state.browseTarget) $(state.browseTarget).value = state.browsePath;
+    $('browse-modal').hidden = true;
+  });
+  $('browse-modal').addEventListener('click', (ev) => {
+    if (ev.target === $('browse-modal')) $('browse-modal').hidden = true;
+  });
+
   $('library-search').addEventListener('input', debounce(loadLibrary, 220));
   $('btn-refresh-drives').addEventListener('click', loadDrives);
   $('btn-export').addEventListener('click', exportToUsb);
   $('btn-open-output').addEventListener('click', () => {
-    api('/api/open-folder', { method: 'POST', body: JSON.stringify({}) })
-      .catch((e) => toast(e.message, 'error'));
+    api('/api/open-folder', { method: 'POST', body: JSON.stringify({}) }).catch((e) => toast(e.message, 'error'));
   });
   $('btn-save-settings').addEventListener('click', saveSettings);
 
+  document.addEventListener('click', closeMenus);
   document.addEventListener('keydown', (ev) => {
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+    if (ev.key === 'Escape') {
+      closeMenus();
+      $('browse-modal').hidden = true;
+    }
     if (ev.key === '/' && !typing && !ev.metaKey && !ev.ctrlKey) {
       ev.preventDefault();
       showView('search');
-      $('search-input').focus();
+      document.querySelector('#view-search [data-search-input]').focus();
     }
-    if ((ev.metaKey || ev.ctrlKey) && ev.key === 'Enter') convertSelected();
   });
 }
 
