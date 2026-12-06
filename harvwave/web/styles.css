@@ -158,7 +158,6 @@ input:focus, select:focus { outline: none; border-bottom-color: var(--blue); }
 }
 .row:last-child { border-bottom: 0; }
 .row.selectable { cursor: pointer; user-select: none; -webkit-user-select: none; }
-.row[aria-selected="true"] .row-title { color: var(--blue); }
 .row-main { min-width: 0; }
 .row-title { font-size: 0.92rem; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-sub { font-size: 0.79rem; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -200,12 +199,6 @@ input:focus, select:focus { outline: none; border-bottom-color: var(--blue); }
 .menu button.danger:hover { color: var(--red); }
 
 /* ------------------------------------------------------------ selection */
-.selection-bar {
-  display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
-  border-bottom: 1px solid var(--line); padding: 12px 2px; margin-top: 8px;
-  position: sticky; top: 0; z-index: 6; background: var(--bg);
-}
-.selection-bar .check { margin: 0; }
 .crumb { display: flex; align-items: center; gap: 12px; margin-top: 16px; font-size: 0.86rem; color: var(--dim); }
 
 /* ------------------------------------------------------------ dropzone */

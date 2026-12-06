@@ -30,6 +30,9 @@ def client(tmp_path, monkeypatch, audio_fixtures):
     monkeypatch.setattr(convert, "download_audio", fake_download)
     with TestClient(server.app) as test_client:
         yield test_client
+        # Jobs run on their own threads. Stop them before pytest removes the
+        # folders they are converting into, or the teardown races the worker.
+        server.jobs.cancel_all()
 
 
 SAMPLE = {"id": "youtube:abc", "provider": "youtube", "title": "Blue Monday",
