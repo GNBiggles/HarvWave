@@ -12,6 +12,9 @@ import uuid
 import platform
 import shutil
 import subprocess
+import sys
+import time
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import fields as dataclass_fields
 from pathlib import Path
@@ -53,6 +56,11 @@ class SearchRequest(BaseModel):
     limit: int | None = None
     # all | tracks | albums | artists - the tabs above the results
     tab: str = "all"
+
+
+class SuggestRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=400)
+    limit: int = Field(default=8, ge=1, le=15)
 
 
 class ExpandRequest(BaseModel):
@@ -236,6 +244,57 @@ def search(req: SearchRequest) -> dict:
     }
 
 
+# A typeahead asks for the same few prefixes over and over as someone types,
+# pauses and backspaces, while Apple rate-limits this endpoint at roughly 20
+# calls a minute. Repeat terms are therefore answered from memory.
+_SUGGEST_TTL = 300.0
+_SUGGEST_MAX = 120
+_suggest_cache: "OrderedDict[tuple[str, str], tuple[float, dict]]" = OrderedDict()
+
+
+@app.post("/api/suggest")
+def suggest(req: SuggestRequest) -> dict:
+    """Catalogue hints for the search box, as the phrase is being typed.
+
+    This is a convenience, not a search: anything that goes wrong - a rate
+    limit, no network, Apple switched off in Settings - hands back an empty
+    list, because a dropdown that reports errors while you type is worse than
+    one that stays out of the way.
+    """
+    query = req.query.strip()
+    empty = {"query": query, "tracks": [], "albums": [], "artists": []}
+    # Suggestions start from the very first letter. A pasted link is not a
+    # phrase to suggest against, though - it is already the answer.
+    if not query or query.startswith(("http://", "https://")):
+        return empty
+
+    settings = get_settings()
+    if "applemusic" not in (settings.providers or DEFAULT_PROVIDERS):
+        return empty
+
+    key = (query.casefold(), settings.apple_country)
+    now = time.monotonic()
+    cached = _suggest_cache.get(key)
+    if cached and now - cached[0] < _SUGGEST_TTL:
+        _suggest_cache.move_to_end(key)
+        return cached[1]
+
+    try:
+        found = apple.suggest(query, req.limit, settings.apple_country)
+    except SearchError as exc:
+        log.debug("suggest for %r came back empty: %s", query, exc)
+        return empty
+    except Exception as exc:  # noqa: BLE001
+        log.debug("suggest for %r failed: %s", query, exc)
+        return empty
+
+    payload = {**empty, **found}
+    _suggest_cache[key] = (now, payload)
+    while len(_suggest_cache) > _SUGGEST_MAX:
+        _suggest_cache.popitem(last=False)
+    return payload
+
+
 @app.post("/api/expand")
 def expand_collection(req: ExpandRequest) -> dict:
     """Turn an album or artist from the catalogue into queueable tracks."""
@@ -410,6 +469,92 @@ def browse(path: str = "") -> dict:
     }
 
 
+# The folder chooser runs in a throwaway child process rather than in this
+# thread: a GUI toolkit wants to own the thread it was started on, and a dialog
+# that fell over would otherwise take the server down with it.
+_PICKER_SCRIPT = r"""
+import sys
+try:
+    import tkinter
+    from tkinter import filedialog
+except Exception:
+    sys.exit(3)
+title = sys.argv[1] if len(sys.argv) > 1 else "Choose a folder"
+start = sys.argv[2] if len(sys.argv) > 2 else ""
+root = tkinter.Tk()
+root.withdraw()
+# Without this the dialog can open behind the browser window that asked for it.
+root.attributes("-topmost", True)
+try:
+    chosen = filedialog.askdirectory(title=title, initialdir=start or None, mustexist=False)
+finally:
+    root.destroy()
+sys.stdout.write(chosen or "")
+"""
+_PICKER_TIMEOUT = 300  # The dialog is modal; give someone time to actually look.
+
+
+def _picker_python() -> str:
+    """pythonw on Windows, so no console window blinks up behind the dialog."""
+    exe = Path(sys.executable)
+    if os.name == "nt":
+        windowed = exe.with_name("pythonw.exe")
+        if windowed.exists():
+            return str(windowed)
+    return str(exe)
+
+
+@app.post("/api/pick-folder")
+def pick_folder(payload: dict = Body(default={})) -> dict:
+    """Open the desktop's own folder chooser and report what was picked.
+
+    HarvWave runs on the machine it shows up on, so the real file manager is
+    available and is what people expect from a Browse button. A browser cannot
+    hand back a filesystem path, which is why this goes through the server.
+    """
+    title = str(payload.get("title") or "Choose a folder")[:120]
+    start = str(payload.get("path") or "").strip()
+    if not start:
+        start = str(Path(get_settings().output_dir).expanduser())
+    # An initial folder that has since been deleted makes some dialogs refuse
+    # to open at all, so fall back to somewhere that certainly exists.
+    if not Path(start).expanduser().is_dir():
+        start = str(Path.home())
+
+    creation = 0
+    if os.name == "nt":  # CREATE_NO_WINDOW
+        creation = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        done = subprocess.run(
+            [_picker_python(), "-I", "-c", _PICKER_SCRIPT, title, start],
+            capture_output=True, text=True, timeout=_PICKER_TIMEOUT, creationflags=creation,
+        )
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, "The folder chooser was left open too long.") from None
+    except OSError as exc:
+        return {"available": False, "reason": f"Could not start the folder chooser: {exc}"}
+
+    if done.returncode == 3:
+        # No GUI toolkit here (a trimmed Linux Python, typically); the caller
+        # falls back to HarvWave's own folder list.
+        return {"available": False, "reason": "No desktop folder chooser on this machine."}
+    if done.returncode != 0:
+        log.debug("folder chooser exited %s: %s", done.returncode, (done.stderr or "").strip()[:400])
+        return {"available": False, "reason": "The folder chooser could not be opened."}
+
+    chosen = (done.stdout or "").strip()
+    if not chosen:
+        return {"available": True, "cancelled": True}
+
+    target = Path(chosen).expanduser()
+    return {
+        "available": True,
+        "cancelled": False,
+        "path": str(target),
+        "writable": os.access(target, os.W_OK) if target.is_dir() else False,
+    }
+
+
 @app.delete("/api/library/entry")
 def library_forget(key: str, delete_file: bool = False) -> dict:
     """Drop a track from the library record, and optionally from disk."""
@@ -425,6 +570,25 @@ def library_forget(key: str, delete_file: bool = False) -> dict:
             raise HTTPException(400, f"Could not delete the file: {exc}") from exc
     library.forget(key)
     return {"forgotten": key, "file_deleted": removed}
+
+
+@app.post("/api/library/rescan")
+def library_rescan(payload: dict = Body(default={})) -> dict:
+    """Rebuild the Library listing from the MP3s actually in the output folder.
+
+    Nothing is downloaded, converted, moved or deleted - this only reads tags
+    and writes rows, so it is safe to run whenever the Library looks emptier
+    than the folder it points at.
+    """
+    folder = Path(payload.get("path") or get_settings().output_dir).expanduser()
+    try:
+        result = library.rescan(folder)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(400, f"Could not read {folder}: {exc}") from exc
+    result["count"] = library.count()
+    return result
 
 
 @app.get("/api/library")

@@ -38,12 +38,19 @@
       <p class="view-sub">YouTube, SoundCloud and the Apple Music catalogue, all at once.
         Click a song to convert it to MP3, then copy the lot to your USB stick.</p>
 
-      <form class="searchbar" data-search-form autocomplete="off">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
-        <input type="search" data-search-input required
-               placeholder="Song, artist, album, or paste a link" aria-label="Search for music">
-        <button class="btn primary" type="submit">Search</button>
-      </form>
+      <!-- The bar and its suggestion list are one unit: the list hangs off the
+           wrapper so it floats over the results instead of pushing them down. -->
+      <div class="searchbar-wrap">
+        <form class="searchbar" data-search-form autocomplete="off">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
+          <input type="search" data-search-input required
+                 placeholder="Song, artist, album, or paste a link" aria-label="Search for music"
+                 role="combobox" aria-haspopup="listbox" aria-autocomplete="list"
+                 aria-expanded="false" aria-controls="suggest">
+          <button class="btn primary" type="submit">Search</button>
+        </form>
+        <div class="suggest" id="suggest" role="listbox" aria-label="Suggestions" hidden></div>
+      </div>
 
       <div class="tabs" role="tablist" aria-label="What to search for" id="search-tabs" hidden>
         <button class="tab is-active" data-tab="all" role="tab" type="button">All</button>
@@ -142,6 +149,7 @@
         </div>
         <div class="view-actions">
           <input id="library-search" type="search" placeholder="Filter by song or artist" aria-label="Filter library">
+          <button id="btn-rescan" class="btn" type="button" title="Re-read the output folder and list any files missing from here">Rescan folder</button>
           <button id="btn-open-output" class="btn" type="button">Open folder</button>
         </div>
       </div>
@@ -165,16 +173,17 @@
             </span>
           </label>
           <div id="usb-drives" class="drive-list"></div>
-          <div class="field-row">
-            <label class="field">
-              <span>Folder layout</span>
-              <select id="usb-layout"></select>
-            </label>
-            <label class="field">
-              <span>Subfolder</span>
-              <input id="usb-subfolder" type="text" value="Music">
-            </label>
-          </div>
+          <label class="field">
+            <span>Folder layout</span>
+            <select id="usb-layout"></select>
+          </label>
+          <!-- Off unless asked for: the files go wherever the drive points,
+               and no folder is invented on the stick. -->
+          <label class="check"><input type="checkbox" id="usb-use-subfolder"> Put the files in a subfolder</label>
+          <label class="field nested" id="usb-subfolder-field" hidden>
+            <span>Subfolder name</span>
+            <input id="usb-subfolder" type="text" value="Music">
+          </label>
           <label class="check"><input type="checkbox" id="usb-number" checked> Number files 001, 002&hellip;</label>
           <label class="check"><input type="checkbox" id="usb-playlist" checked> Write an .m3u playlist</label>
           <label class="check"><input type="checkbox" id="usb-ascii" checked> Plain ASCII filenames</label>
