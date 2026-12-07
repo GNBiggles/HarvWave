@@ -249,15 +249,32 @@ def test_usb_drives_can_always_be_asked_for(client):
 
 # --------------------------------------------------------- open the folder
 
-def test_open_folder_launches_the_file_manager(client, tmp_path, monkeypatch):
+def test_open_folder_asks_the_shell_on_windows(client, tmp_path, monkeypatch):
+    """Starting explorer as a child gave the desktop build a console window
+    that flashed up and vanished. The shell's own open starts no process of
+    ours, so there is nothing to flash."""
     import harvwave.server as server
-    calls = []
-    monkeypatch.setattr(server.shutil, "which", lambda name: "/usr/bin/" + name)
-    monkeypatch.setattr(server.subprocess, "Popen", lambda cmd, **kw: calls.append(cmd))
+    opened, started = [], []
+    monkeypatch.setattr(server.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(server.os, "startfile", opened.append, raising=False)
+    monkeypatch.setattr(server.processes, "popen", lambda cmd, **kw: started.append(cmd))
 
     body = client.post("/api/open-folder", json={"path": str(tmp_path)}).json()
     assert body["opened"] == str(tmp_path)
-    assert calls and calls[0][1] == str(tmp_path)
+    assert opened == [str(tmp_path)]
+    assert not started
+
+
+def test_open_folder_launches_the_file_manager(client, tmp_path, monkeypatch):
+    import harvwave.server as server
+    calls = []
+    monkeypatch.setattr(server.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(server.shutil, "which", lambda name: "/usr/bin/" + name)
+    monkeypatch.setattr(server.processes, "popen", lambda cmd, **kw: calls.append(cmd))
+
+    body = client.post("/api/open-folder", json={"path": str(tmp_path)}).json()
+    assert body["opened"] == str(tmp_path)
+    assert calls and calls[0] == ["xdg-open", str(tmp_path)]
 
 
 def test_open_folder_will_not_invent_a_folder(client, tmp_path):

@@ -24,7 +24,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import __version__, config, library, localfiles, usb
+from . import __version__, config, library, localfiles, processes, usb
 from .collapse import collapse
 from .jobs import JobManager
 from .quality import PROFILES, human_duration, tool_available
@@ -426,11 +426,20 @@ def open_folder(payload: dict = Body(default={})) -> dict:
     if not target.exists():
         raise HTTPException(404, f"{target} does not exist yet.")
     system = platform.system()
-    opener = {"Darwin": "open", "Windows": "explorer"}.get(system, "xdg-open")
-    if not shutil.which(opener) and system != "Windows":
+    if system == "Windows":
+        # The shell's own "open", rather than starting explorer ourselves: no
+        # process of ours means no console window flashing up with it.
+        try:
+            os.startfile(str(target))
+        except OSError as exc:
+            raise HTTPException(500, f"Could not open the folder: {exc}") from exc
+        return {"opened": str(target)}
+
+    opener = {"Darwin": "open"}.get(system, "xdg-open")
+    if not shutil.which(opener):
         raise HTTPException(501, "No file manager available on this machine.")
     try:
-        subprocess.Popen([opener, str(target)], start_new_session=True)
+        processes.popen([opener, str(target)], start_new_session=True)
     except OSError as exc:
         raise HTTPException(500, f"Could not open the folder: {exc}") from exc
     return {"opened": str(target)}
@@ -555,13 +564,10 @@ def pick_folder(payload: dict = Body(default={})) -> dict:
             log.debug("the window's own folder chooser failed: %s", exc)
             return {"available": False, "reason": "The folder chooser could not be opened."}
 
-    creation = 0
-    if os.name == "nt":  # CREATE_NO_WINDOW
-        creation = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
-        done = subprocess.run(
+        done = processes.run(
             [_picker_python(), "-I", "-c", _PICKER_SCRIPT, title, start],
-            capture_output=True, text=True, timeout=_PICKER_TIMEOUT, creationflags=creation,
+            capture_output=True, text=True, timeout=_PICKER_TIMEOUT,
         )
     except subprocess.TimeoutExpired:
         raise HTTPException(504, "The folder chooser was left open too long.") from None

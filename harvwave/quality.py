@@ -17,6 +17,8 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import processes
+
 # libmp3lame accepts 8000-48000 Hz only.
 LAME_MAX_RATE = 48000
 LOSSLESS_CODECS = {"flac", "alac", "pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_f32le", "wav", "tta", "wavpack", "ape"}
@@ -138,7 +140,7 @@ def ffprobe_audio(path: Path, ffprobe: str = "ffprobe") -> SourceAudio:
     """Inspect a downloaded file. Never raises: unknown fields stay None."""
     info = SourceAudio(path=Path(path))
     try:
-        out = subprocess.run(
+        out = processes.run(
             [
                 ffprobe, "-v", "error", "-show_entries",
                 "stream=codec_name,bit_rate,sample_rate,channels:format=format_name,duration,bit_rate",

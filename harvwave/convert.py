@@ -13,6 +13,7 @@ from typing import Callable
 import requests
 from yt_dlp import YoutubeDL
 
+from . import processes
 from . import library
 from .config import Settings
 from .matching import best_match
@@ -209,7 +210,7 @@ def run_ffmpeg(
         str(out),
     ]
     log.debug("ffmpeg: %s", " ".join(cmd))
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+    proc = processes.popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
     assert proc.stdout is not None
     for line in proc.stdout:
         m = _PROGRESS_TIME.search(line)
@@ -229,7 +230,7 @@ _LOUDNESS = re.compile(r"^\s*I:\s*(-?\d+(?:\.\d+)?)\s*LUFS", re.M)
 def measure_loudness(path: Path, ffmpeg: str = "ffmpeg") -> float | None:
     """Integrated loudness in LUFS, for ReplayGain tags. Never raises."""
     try:
-        proc = subprocess.run(
+        proc = processes.run(
             [ffmpeg, "-hide_banner", "-nostdin", "-i", str(path), "-af", "ebur128=framelog=quiet", "-f", "null", "-"],
             capture_output=True, text=True, timeout=600,
         )
