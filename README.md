@@ -8,7 +8,7 @@ nothing is uploaded anywhere: searches go straight from your machine to the
 source, and the files stay on your disk.
 
 ```
-Search  ->  click the songs  ->  they convert  ->  Library  ->  Copy to USB
+Search  ->  press + on the songs  ->  they convert  ->  Library  ->  Copy to USB
 ```
 
 Five screens in the sidebar, in the order you use them: **Search** (the
@@ -24,12 +24,18 @@ landing screen), **Downloads**, **Library**, **Converter** and **Settings**.
 - **Hear it first** — press play on any row and the whole song plays, not a
   thirty-second sample. It is the same upload the converter would fetch, passed
   straight through: nothing is written to disk and nothing joins the queue, so
-  you can tell a remaster from a karaoke version before committing to it. Each
-  row shows its running time, too.
+  you can tell a remaster from a karaoke version before committing to it. The
+  playing row grows a bar you can drag to any point in the song, with the time
+  played and the running time either side of it; every row shows its length
+  whether or not it is playing.
+- **The + button is what queues a song** — clicking a row does nothing. Queueing
+  is the one thing in that list a second click will not undo, so it is worth
+  aiming for: reading down a page of results cannot start a download by
+  accident.
 - **Paste a link instead** — a YouTube video or playlist, a SoundCloud track or
   set, an Apple Music album or song link, or anything else yt-dlp supports.
-- **Bulk select** — tick songs, shift-click to take a whole run of them, then
-  convert the lot. The same song found on three sources is only converted once.
+- **Take the lot** — **Add all** queues every result at once. The same song
+  found on three sources is only converted once.
 - **Convert files you already own** — drop FLACs, WAVs or M4As on the Converter,
   or point it at a folder with Browse. Your originals are never moved or deleted.
 - **Tags that car stereos actually read** — ID3v2.3, square cover art, track

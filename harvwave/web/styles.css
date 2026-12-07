@@ -193,6 +193,50 @@ input:focus, select:focus { outline: none; border-bottom-color: var(--blue); }
 .state.skipped { color: var(--amber); }
 .state.working svg { animation: spin 1.1s linear infinite; }
 
+/* The song that is playing gets a line of its own across the whole row. The
+   grid has three columns; this spans all of them so the bar runs the full
+   width rather than sitting squeezed under the title. */
+.row-player { grid-column: 1 / -1; display: flex; align-items: center; gap: 11px; margin: 10px 0 1px; }
+.player-clock {
+  font-size: 0.74rem; color: var(--faint);
+  /* So the digits do not shuffle sideways once a second. */
+  font-variant-numeric: tabular-nums; min-width: 34px;
+}
+.player-clock:last-child { text-align: right; }
+
+/* A native range input, restyled: the drag, the arrow keys, Home and End and
+   the thumb all come for free, and none of it has to be written. */
+.player-seek {
+  -webkit-appearance: none; appearance: none;
+  flex: 1; height: 12px; margin: 0; padding: 0;
+  background: transparent; cursor: pointer;
+}
+.player-seek:disabled { cursor: default; opacity: 0.45; }
+.player-seek::-webkit-slider-runnable-track {
+  height: 4px; border-radius: 2px;
+  background: linear-gradient(to right, var(--blue) var(--played, 0%), var(--line) var(--played, 0%));
+}
+/* The thumb only shows on hover or while being used, so a row at rest reads
+   as a line of progress rather than as another control to worry about. */
+.player-seek::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 11px; height: 11px; margin-top: -3.5px;
+  border: 0; border-radius: 50%; background: var(--blue);
+  opacity: 0; transition: opacity 120ms ease;
+}
+.player-seek:hover::-webkit-slider-thumb,
+.player-seek:focus-visible::-webkit-slider-thumb { opacity: 1; }
+.player-seek:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+/* Firefox, for anyone pointing a browser at the server rather than using the
+   desktop window. */
+.player-seek::-moz-range-track { height: 4px; border-radius: 2px; background: var(--line); }
+.player-seek::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--blue); }
+.player-seek::-moz-range-thumb {
+  width: 11px; height: 11px; border: 0; border-radius: 50%; background: var(--blue);
+}
+
+.row.is-playing .row-title { color: var(--blue); }
+
 .bar { height: 2px; background: var(--line); margin-top: 8px; width: 100%; }
 .bar > i { display: block; height: 100%; background: var(--blue); width: 0; transition: width 200ms ease; }
 .row.failed .bar > i { background: var(--red); }

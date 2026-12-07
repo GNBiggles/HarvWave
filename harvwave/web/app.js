@@ -8,7 +8,7 @@ const state = {
   // jobs themselves - see syncQueued - never accumulated by hand.
   queued: new Set(),
   // One song plays at a time, from an element that outlives the rows.
-  preview: { audio: null, trackId: null, loadingId: null },
+  preview: { audio: null, trackId: null, loadingId: null, duration: 0, seeking: false },
   jobs: new Map(),
   settings: null,
   profiles: [],
@@ -384,7 +384,10 @@ function renderResults() {
   const host = $('results');
   host.textContent = '';
   state.results.forEach((track) => {
-    const row = el('li', 'row selectable');
+    const row = el('li', 'row');
+    // So the seek bar can find its way back to the right row when the list is
+    // drawn again, which happens while a song is still playing.
+    row.dataset.trackId = track.id;
 
     const lead = el('div', 'row-lead');
     lead.appendChild(artFor(track));
@@ -407,10 +410,12 @@ function renderResults() {
     meta.appendChild(addControl(track));
 
     row.append(lead, main, meta);
-    // The whole row is the target: there is only one thing to do with a
-    // search result, so there is no reason to aim for the small button.
-    row.addEventListener('click', () => queueTracks([track]));
+    // Clicking the row itself does nothing. Queueing a song is the one thing
+    // in this list that a second click will not undo, so it is worth aiming
+    // for the button: reading down a list of results should not be able to
+    // start a download by accident.
     markAdded(row, track);
+    paintRowPlayer(row);
     host.appendChild(row);
   });
 }
@@ -421,18 +426,18 @@ function addControl(track) {
   add.title = 'Convert this song';
   add.setAttribute('aria-label', 'Convert ' + track.title);
   add.appendChild(svgIcon(PATHS.plus));
-  add.addEventListener('click', (ev) => { ev.stopPropagation(); queueTracks([track]); });
+  add.addEventListener('click', () => queueTracks([track]));
   return add;
 }
 
-/* A row in the queue says so and stops taking clicks, so the same song
+/* A row in the queue says so and loses its add button, so the same song
    cannot be queued four times by an impatient second press. Stopping the
    download puts the song back within reach, so this has to undo itself just
-   as readily as it applies. */
+   as readily as it applies. The play button is untouched either way: a song
+   already on its way down is still worth listening to first. */
 function markAdded(row, track) {
   const added = state.queued.has(track.id);
   row.classList.toggle('is-added', added);
-  row.classList.toggle('selectable', !added);
   const meta = row.querySelector('.row-meta');
   const badge = meta.querySelector('.state');
   const button = meta.querySelector('.add-btn');
@@ -464,7 +469,7 @@ function previewControl(track) {
   const button = el('button', 'icon-btn small play-btn');
   button.type = 'button';
   button.dataset.playFor = track.id;
-  button.addEventListener('click', (ev) => { ev.stopPropagation(); togglePlay(track); });
+  button.addEventListener('click', () => togglePlay(track));
   paintPlayButton(button, playModeFor(track.id));
   return button;
 }
@@ -503,6 +508,10 @@ function player() {
     const audio = new Audio();
     audio.preload = 'none';
     audio.addEventListener('ended', () => setPlaying(null));
+    // What moves the bar under the playing row.
+    audio.addEventListener('timeupdate', syncPlayer);
+    audio.addEventListener('loadedmetadata', syncPlayer);
+    audio.addEventListener('durationchange', syncPlayer);
     audio.addEventListener('error', () => {
       // An error with no song playing is the teardown in stopPlaying, which
       // clears the source on purpose; only a real failure is worth saying.
@@ -520,6 +529,7 @@ function setPlaying(id) {
   state.preview.trackId = id;
   state.preview.loadingId = null;
   paintPlayButtons();
+  paintRowPlayers();
 }
 
 function stopPlaying() {
@@ -531,6 +541,8 @@ function stopPlaying() {
     audio.removeAttribute('src');
     audio.load();
   }
+  state.preview.duration = 0;
+  state.preview.seeking = false;
   setPlaying(null);
 }
 
@@ -548,6 +560,9 @@ async function togglePlay(track) {
     if (state.preview.loadingId !== track.id) return;
     const audio = player();
     audio.src = found.url;
+    // What the host says the running time is. The audio element works it out
+    // for itself once enough has arrived, but not before the bar is drawn.
+    state.preview.duration = Number(found.duration) || 0;
     await audio.play();
     setPlaying(track.id);
   } catch (err) {
@@ -555,6 +570,107 @@ async function togglePlay(track) {
     setPlaying(null);
     toast(err.message || 'Could not play that one.', 'error');
   }
+}
+
+/* --------------------------------------------------------- the seek bar */
+/* The song that is playing grows a line of its own under its row: how far in
+   it is, a bar to take hold of, and how long it runs. The bar lives in the
+   row rather than docked at the foot of the window, because there it never
+   has to say which song it belongs to - it is under it.
+
+   Taking hold of it does not seek until it is let go. Every seek is a fresh
+   ranged request through the server to whichever host the audio came from,
+   so seeking on each step of a drag would fire dozens of them to land one
+   move. The time on the left follows the thumb while it is being dragged, so
+   where it is going is still visible. */
+
+function fmtClock(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) seconds = 0;
+  const whole = Math.floor(seconds);
+  const pad = (n) => String(n).padStart(2, '0');
+  const hours = Math.floor(whole / 3600);
+  const mins = Math.floor((whole % 3600) / 60);
+  return hours ? `${hours}:${pad(mins)}:${pad(whole % 60)}` : `${mins}:${pad(whole % 60)}`;
+}
+
+/* The played part is a gradient stop rather than a second element, which
+   keeps the whole thing one native range input: dragging, the arrow keys,
+   Home and End and the thumb all come for free. */
+function paintSeekFill(slider) {
+  const span = Number(slider.max) || 1;
+  const played = Math.min(Math.max(Number(slider.value) / span, 0), 1);
+  slider.style.setProperty('--played', `${played * 100}%`);
+}
+
+function playerBar() {
+  // A fresh bar means any drag that was under way is over, whether or not it
+  // ended in a release this page saw.
+  state.preview.seeking = false;
+
+  const wrap = el('div', 'row-player');
+  const played = el('span', 'player-clock', '0:00');
+  const slider = el('input', 'player-seek');
+  slider.type = 'range';
+  slider.min = '0';
+  slider.max = '1';
+  slider.step = 'any';
+  slider.value = '0';
+  slider.setAttribute('aria-label', 'Position in the song');
+  const total = el('span', 'player-clock', '0:00');
+
+  slider.addEventListener('input', () => {
+    state.preview.seeking = true;
+    played.textContent = fmtClock(Number(slider.value));
+    paintSeekFill(slider);
+  });
+  // Fires when a drag is released, and on every arrow key, which is exactly
+  // where the seek belongs.
+  slider.addEventListener('change', () => {
+    state.preview.seeking = false;
+    const audio = state.preview.audio;
+    if (audio && Number.isFinite(audio.duration)) audio.currentTime = Number(slider.value);
+  });
+
+  wrap.append(played, slider, total);
+  return wrap;
+}
+
+/* The bar belongs under the song that is playing and nowhere else. Called on
+   every render too, so a list redrawn mid-song gets its bar back. */
+function paintRowPlayer(row) {
+  const playing = Boolean(state.preview.trackId) && row.dataset.trackId === state.preview.trackId;
+  row.classList.toggle('is-playing', playing);
+  const bar = row.querySelector('.row-player');
+  if (playing && !bar) row.appendChild(playerBar());
+  else if (!playing && bar) bar.remove();
+}
+
+function paintRowPlayers() {
+  document.querySelectorAll('.row[data-track-id]').forEach(paintRowPlayer);
+  syncPlayer();
+}
+
+function syncPlayer() {
+  const audio = state.preview.audio;
+  const wrap = document.querySelector('.row-player');
+  if (!wrap || !audio) return;
+  const slider = wrap.querySelector('.player-seek');
+  const clocks = wrap.querySelectorAll('.player-clock');
+  // The element's own figure once it has one, the host's answer until then.
+  const length = Number.isFinite(audio.duration) && audio.duration > 0
+    ? audio.duration : state.preview.duration;
+  const known = Number.isFinite(length) && length > 0;
+  slider.disabled = !known;
+  // Before the value, which the browser clamps to it.
+  slider.max = String(known ? length : 1);
+  // An em dash rather than 0:00: a live stream has no end to seek to, and
+  // saying so beats drawing a bar that will not move.
+  clocks[1].textContent = known ? fmtClock(length) : '\u2014';
+  if (state.preview.seeking) return;
+  const at = audio.currentTime || 0;
+  slider.value = String(at);
+  clocks[0].textContent = fmtClock(at);
+  paintSeekFill(slider);
 }
 
 function refreshAddedRows() {
