@@ -35,6 +35,12 @@ OutputDir=..\dist\installer
 OutputBaseFilename={#AppName}-{#AppVersion}-Setup
 SetupIconFile=harvwave.ico
 UninstallDisplayIcon={app}\{#AppExe}
+; Without these, Explorer shows the installer with no version at all in
+; its Properties, which looks like something built by accident.
+VersionInfoVersion={#AppVersion}
+VersionInfoProductVersion={#AppVersion}
+VersionInfoCompany={#AppPublisher}
+VersionInfoDescription={#AppName} Setup
 WizardStyle=modern
 ; ffmpeg and ffprobe are two large, nearly identical static binaries, so
 ; compressing the whole thing as one solid block saves far more than packing
