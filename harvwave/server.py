@@ -504,6 +504,33 @@ def _picker_python() -> str:
     return str(exe)
 
 
+# A packaged desktop build has no Python to spawn - sys.executable is the app
+# itself, and launching that would open a second HarvWave - so the window it
+# runs in registers its own native chooser here instead.
+_folder_picker = None
+
+
+def set_folder_picker(picker) -> None:
+    """Use `picker(title, start)` for Browse instead of spawning a dialog.
+
+    It returns the chosen folder, or something falsy if the person cancelled.
+    """
+    global _folder_picker
+    _folder_picker = picker
+
+
+def _picked(chosen: str) -> dict:
+    if not chosen:
+        return {"available": True, "cancelled": True}
+    target = Path(chosen).expanduser()
+    return {
+        "available": True,
+        "cancelled": False,
+        "path": str(target),
+        "writable": os.access(target, os.W_OK) if target.is_dir() else False,
+    }
+
+
 @app.post("/api/pick-folder")
 def pick_folder(payload: dict = Body(default={})) -> dict:
     """Open the desktop's own folder chooser and report what was picked.
@@ -520,6 +547,13 @@ def pick_folder(payload: dict = Body(default={})) -> dict:
     # to open at all, so fall back to somewhere that certainly exists.
     if not Path(start).expanduser().is_dir():
         start = str(Path.home())
+
+    if _folder_picker is not None:
+        try:
+            return _picked((_folder_picker(title, start) or "").strip())
+        except Exception as exc:  # noqa: BLE001 - Browse must not take the app down
+            log.debug("the window's own folder chooser failed: %s", exc)
+            return {"available": False, "reason": "The folder chooser could not be opened."}
 
     creation = 0
     if os.name == "nt":  # CREATE_NO_WINDOW
@@ -542,18 +576,7 @@ def pick_folder(payload: dict = Body(default={})) -> dict:
         log.debug("folder chooser exited %s: %s", done.returncode, (done.stderr or "").strip()[:400])
         return {"available": False, "reason": "The folder chooser could not be opened."}
 
-    chosen = (done.stdout or "").strip()
-    if not chosen:
-        return {"available": True, "cancelled": True}
-
-    target = Path(chosen).expanduser()
-    return {
-        "available": True,
-        "cancelled": False,
-        "path": str(target),
-        "writable": os.access(target, os.W_OK) if target.is_dir() else False,
-    }
-
+    return _picked((done.stdout or "").strip())
 
 @app.delete("/api/library/entry")
 def library_forget(key: str, delete_file: bool = False) -> dict:

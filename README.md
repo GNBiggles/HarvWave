@@ -74,6 +74,22 @@ lawful where you live.
 
 ## Install
 
+### Windows: the app
+
+Download **HarvWave-0.1.0-Setup.exe** and run it. It needs no administrator,
+installs for you alone, and puts HarvWave in the Start menu. ffmpeg comes with
+it, so there is nothing else to fetch and nothing to set up.
+
+HarvWave then opens in a window of its own rather than a browser tab. It is the
+same interface either way - the window is the system's own web view - but there
+is no address to remember and nothing left running once you close it.
+
+Settings and the record of what you have converted live in `.harvwave` in your
+user folder. Uninstalling leaves both alone, so reinstalling picks up where you
+left off.
+
+### Running from source
+
 You need **Python 3.10+** and **ffmpeg**.
 
 ### macOS / Linux
