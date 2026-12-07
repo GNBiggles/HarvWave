@@ -38,19 +38,12 @@
       <p class="view-sub">YouTube, SoundCloud and the Apple Music catalogue, all at once.
         Click a song to convert it to MP3, then copy the lot to your USB stick.</p>
 
-      <!-- The bar and its suggestion list are one unit: the list hangs off the
-           wrapper so it floats over the results instead of pushing them down. -->
-      <div class="searchbar-wrap">
-        <form class="searchbar" data-search-form autocomplete="off">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
-          <input type="search" data-search-input required
-                 placeholder="Song, artist, album, or paste a link" aria-label="Search for music"
-                 role="combobox" aria-haspopup="listbox" aria-autocomplete="list"
-                 aria-expanded="false" aria-controls="suggest">
-          <button class="btn primary" type="submit">Search</button>
-        </form>
-        <div class="suggest" id="suggest" role="listbox" aria-label="Suggestions" hidden></div>
-      </div>
+      <form class="searchbar" data-search-form autocomplete="off">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
+        <input type="search" data-search-input required
+               placeholder="Song, artist, album, or paste a link" aria-label="Search for music">
+        <button class="btn primary" type="submit">Search</button>
+      </form>
 
       <div class="tabs" role="tablist" aria-label="What to search for" id="search-tabs" hidden>
         <button class="tab is-active" data-tab="all" role="tab" type="button">All</button>

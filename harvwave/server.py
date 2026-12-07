@@ -13,8 +13,6 @@ import platform
 import shutil
 import subprocess
 import sys
-import time
-from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import fields as dataclass_fields
 from pathlib import Path
@@ -56,11 +54,6 @@ class SearchRequest(BaseModel):
     limit: int | None = None
     # all | tracks | albums | artists - the tabs above the results
     tab: str = "all"
-
-
-class SuggestRequest(BaseModel):
-    query: str = Field(min_length=1, max_length=400)
-    limit: int = Field(default=8, ge=1, le=15)
 
 
 class ExpandRequest(BaseModel):
@@ -242,57 +235,6 @@ def search(req: SearchRequest) -> dict:
         "errors": errors,
         "counts": {name: len(v) for name, v in results.items()},
     }
-
-
-# A typeahead asks for the same few prefixes over and over as someone types,
-# pauses and backspaces, while Apple rate-limits this endpoint at roughly 20
-# calls a minute. Repeat terms are therefore answered from memory.
-_SUGGEST_TTL = 300.0
-_SUGGEST_MAX = 120
-_suggest_cache: "OrderedDict[tuple[str, str], tuple[float, dict]]" = OrderedDict()
-
-
-@app.post("/api/suggest")
-def suggest(req: SuggestRequest) -> dict:
-    """Catalogue hints for the search box, as the phrase is being typed.
-
-    This is a convenience, not a search: anything that goes wrong - a rate
-    limit, no network, Apple switched off in Settings - hands back an empty
-    list, because a dropdown that reports errors while you type is worse than
-    one that stays out of the way.
-    """
-    query = req.query.strip()
-    empty = {"query": query, "tracks": [], "albums": [], "artists": []}
-    # Suggestions start from the very first letter. A pasted link is not a
-    # phrase to suggest against, though - it is already the answer.
-    if not query or query.startswith(("http://", "https://")):
-        return empty
-
-    settings = get_settings()
-    if "applemusic" not in (settings.providers or DEFAULT_PROVIDERS):
-        return empty
-
-    key = (query.casefold(), settings.apple_country)
-    now = time.monotonic()
-    cached = _suggest_cache.get(key)
-    if cached and now - cached[0] < _SUGGEST_TTL:
-        _suggest_cache.move_to_end(key)
-        return cached[1]
-
-    try:
-        found = apple.suggest(query, req.limit, settings.apple_country)
-    except SearchError as exc:
-        log.debug("suggest for %r came back empty: %s", query, exc)
-        return empty
-    except Exception as exc:  # noqa: BLE001
-        log.debug("suggest for %r failed: %s", query, exc)
-        return empty
-
-    payload = {**empty, **found}
-    _suggest_cache[key] = (now, payload)
-    while len(_suggest_cache) > _SUGGEST_MAX:
-        _suggest_cache.popitem(last=False)
-    return payload
 
 
 @app.post("/api/expand")
