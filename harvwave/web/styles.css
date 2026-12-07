@@ -297,7 +297,18 @@ input:focus, select:focus { outline: none; border-bottom-color: var(--blue); }
 
 /* Conversion progress rides on the Downloads item: a ring that fills, so
    work in the background needs no notification to announce itself. */
-.nav-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.nav-item { display: flex; align-items: center; gap: 11px; }
+.nav-icon {
+  width: 17px; height: 17px; flex: none;
+  stroke: currentColor; stroke-width: 1.7; fill: none;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+/* The icon is a shade quieter than its label until the row is the active one,
+   so a column of six does not read as six bright marks competing. */
+.nav-item .nav-icon { opacity: 0.78; }
+.nav-item.is-active .nav-icon, .nav-item:hover .nav-icon { opacity: 1; }
+/* Pushes the progress ring to the far edge, where it used to sit by itself. */
+.nav-label { margin-right: auto; }
 .nav-ring { width: 14px; height: 14px; flex: none; transform: rotate(-90deg); }
 .nav-ring circle { fill: none; stroke-width: 2.5; }
 .nav-ring-track { stroke: var(--line); }
