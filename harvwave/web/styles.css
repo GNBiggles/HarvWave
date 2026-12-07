@@ -235,8 +235,6 @@ input:focus, select:focus { outline: none; border-bottom-color: var(--blue); }
   width: 11px; height: 11px; border: 0; border-radius: 50%; background: var(--blue);
 }
 
-.row.is-playing .row-title { color: var(--blue); }
-
 .bar { height: 2px; background: var(--line); margin-top: 8px; width: 100%; }
 .bar > i { display: block; height: 100%; background: var(--blue); width: 0; transition: width 200ms ease; }
 .row.failed .bar > i { background: var(--red); }
@@ -337,6 +335,9 @@ input:focus, select:focus { outline: none; border-bottom-color: var(--blue); }
 
 /* A result already sent to the queue: still readable, no longer a target. */
 .row.is-added .row-title, .row.is-added .row-sub { color: var(--faint); }
+/* After the rule above, not before it: a song can be queued and playing at
+   once, and the one you are listening to is the one worth marking. */
+.row.is-playing .row-title { color: var(--blue); }
 .row.is-added .art { opacity: 0.5; }
 
 /* Conversion progress rides on the Downloads item: a ring that fills, so
