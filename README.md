@@ -122,6 +122,30 @@ Sources change their sites often, so keep the downloader current:
 ./.venv/bin/pip install --upgrade yt-dlp      # Windows: .\.venv\Scripts\pip install --upgrade yt-dlp
 ```
 
+### Building the Windows app yourself
+
+Everything the build needs is in `packaging/`. From a source checkout with a
+`.venv`, and with ffmpeg installed:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\build.ps1
+```
+
+That draws the icon, runs PyInstaller, and compiles the installer with
+[Inno Setup](https://jrsoftware.org/isinfo.php) (`winget install
+JRSoftware.InnoSetup`). It copies ffmpeg in, so the app folder comes to about
+500 MB and the installer to 145 MB; the compression step takes a few minutes.
+Point `HARVWAVE_FFMPEG_BIN` at a folder holding `ffmpeg.exe` and `ffprobe.exe`
+if yours is somewhere the spec does not expect.
+
+To run the window without packaging anything, install the extra and start it
+directly:
+
+```powershell
+.venv\Scripts\pip install -e ".[desktop]"
+.venv\Scripts\harvwave-desktop
+```
+
 ## Using it with a car stereo
 
 Most factory head units are fussy in the same few ways, and the defaults already
