@@ -127,3 +127,22 @@ def test_collapsing_does_not_mutate_the_alternates():
     assert a.album == "Substance"
     assert "alternates" not in a.extra
     assert rows[0].extra["alternates"][0]["provider"] == "applemusic"
+def test_a_running_time_is_borrowed_when_the_chosen_row_has_none():
+    """Every row shows its length, so one blank cell among them reads as a
+    fault rather than as an unknown."""
+    upload = yt("New Order - Blue Monday", uploader="NewOrderVEVO")
+    upload.duration = None
+    rows = collapse([
+        upload,
+        apple("Blue Monday", "New Order", album="Substance"),
+    ], query_text="blue monday")
+    assert len(rows) == 1
+    assert rows[0].duration == 449.0
+
+
+def test_a_known_running_time_is_never_overwritten():
+    """The upload is what gets played, so its own length is the honest one."""
+    upload = yt("New Order - Blue Monday", uploader="NewOrderVEVO")
+    upload.duration = 462.0
+    rows = collapse([upload, apple("Blue Monday", "New Order")], query_text="blue monday")
+    assert rows[0].duration == 462.0

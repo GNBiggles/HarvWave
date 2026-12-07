@@ -31,6 +31,9 @@ _CHANNEL_NOISE = (
 _BORROWED = (
     "artist", "album", "album_artist", "year", "genre",
     "track_no", "track_total", "disc_no",
+    # A twin's running time is better than none at all, and a row with no
+    # length shown looks broken next to the ones that have it.
+    "duration",
 )
 
 

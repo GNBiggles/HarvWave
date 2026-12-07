@@ -21,6 +21,11 @@ landing screen), **Downloads**, **Library**, **Converter** and **Settings**.
   three: HarvWave picks the source most likely to hand over a clean file and
   takes the title, album and artwork from the catalogue entry. Tabs narrow it
   to tracks, albums or artists; opening an album lists its songs in order.
+- **Hear it first** — press play on any row and the whole song plays, not a
+  thirty-second sample. It is the same upload the converter would fetch, passed
+  straight through: nothing is written to disk and nothing joins the queue, so
+  you can tell a remaster from a karaoke version before committing to it. Each
+  row shows its running time, too.
 - **Paste a link instead** — a YouTube video or playlist, a SoundCloud track or
   set, an Apple Music album or song link, or anything else yt-dlp supports.
 - **Bulk select** — tick songs, shift-click to take a whole run of them, then
@@ -207,6 +212,8 @@ harvwave/
   tags.py        ID3v2.3 tags and cover art
   usb.py         copying to the stick, playlist, drive detection
   localfiles.py  converting files already on disk
+  stream.py      playing a song through before deciding to keep it
+  processes.py   starting other programs without a console window appearing
   library.py     what has been converted already
   server.py      JSON API + serves the UI
   sources/       YouTube and SoundCloud (yt-dlp), Apple Music catalogue

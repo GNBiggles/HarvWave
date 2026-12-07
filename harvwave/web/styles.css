@@ -106,6 +106,13 @@ svg { width: 100%; height: 100%; }
 .icon-btn.primary { color: var(--dim); font-size: 1.1rem; }
 .icon-btn.primary:hover { color: var(--blue); }
 .icon-btn.small { width: 28px; height: 28px; }
+/* Playing a song through before deciding whether to keep it. */
+.play-btn { color: var(--dim); }
+.play-btn:hover, .play-btn.is-playing { color: var(--blue); }
+.play-btn.is-loading { color: var(--faint); }
+.play-btn.is-loading svg { animation: spin 1.1s linear infinite; }
+/* Lining the digits up stops the running times jittering down the list. */
+.row-time { font-variant-numeric: tabular-nums; }
 
 .tabs { display: flex; gap: 22px; border-bottom: 1px solid var(--line); margin: 24px 0 0; }
 .tab {

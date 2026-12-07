@@ -4,7 +4,11 @@
 const state = {
   results: [],
   collections: [],
+  // Which recordings the queue is holding, by track id. Rebuilt from the
+  // jobs themselves - see syncQueued - never accumulated by hand.
   queued: new Set(),
+  // One song plays at a time, from an element that outlives the rows.
+  preview: { audio: null, trackId: null, loadingId: null },
   jobs: new Map(),
   settings: null,
   profiles: [],
@@ -45,6 +49,8 @@ const PATHS = {
   stop: '<rect x="7" y="7" width="10" height="10" rx="2"/>',
   retry: '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v4.5h-4.5"/>',
   plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
+  play: '<path d="M8 5.5l11 6.5-11 6.5z"/>',
+  pause: '<path d="M9.5 6v12"/><path d="M14.5 6v12"/>',
   dots: '<circle cx="12" cy="5.5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="18.5" r="1.4"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   album: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2"/>',
@@ -343,6 +349,30 @@ async function doSearch(event, query) {
   }
 }
 
+/* Emptying the box empties the list with it.
+
+   Results that no longer match what is typed still read as results for what
+   is typed, and the stale list kept its Added marks and its play buttons, so
+   it looked live when it was not. */
+function clearSearch() {
+  stopPlaying();
+  state.results = [];
+  state.collections = [];
+  state.lastQuery = '';
+  state.crumb = null;
+  renderResults();
+  renderCollections();
+  syncListLabels();
+  const status = $('search-status');
+  status.className = 'status';
+  status.textContent = '';
+  $('search-tabs').hidden = true;
+  $('crumb').hidden = true;
+  // Back to what the page shows before anything has been searched for.
+  $('recent-block').hidden = false;
+  loadRecentActivity();
+}
+
 function currentSearchText() {
   const visible = document.querySelector('.view:not([hidden]) [data-search-input]');
   if (visible && visible.value.trim()) return visible.value;
@@ -370,7 +400,10 @@ function renderResults() {
     main.appendChild(el('div', 'row-sub', sub.filter(Boolean).join(' · ')));
 
     const meta = el('div', 'row-meta');
-    meta.appendChild(el('span', null, track.duration_label));
+    // An em dash rather than nothing: a blank gap next to rows that do show a
+    // length reads as a layout fault instead of an unknown running time.
+    meta.appendChild(el('span', 'row-time', track.duration_label || '—'));
+    meta.appendChild(previewControl(track));
     meta.appendChild(addControl(track));
 
     row.append(lead, main, meta);
@@ -383,7 +416,7 @@ function renderResults() {
 }
 
 function addControl(track) {
-  const add = el('button', 'icon-btn small primary');
+  const add = el('button', 'icon-btn small primary add-btn');
   add.type = 'button';
   add.title = 'Convert this song';
   add.setAttribute('aria-label', 'Convert ' + track.title);
@@ -392,20 +425,135 @@ function addControl(track) {
   return add;
 }
 
-/* A row that has been added says so and stops taking clicks, so the same
-   song cannot be queued four times by an impatient second press. */
+/* A row in the queue says so and stops taking clicks, so the same song
+   cannot be queued four times by an impatient second press. Stopping the
+   download puts the song back within reach, so this has to undo itself just
+   as readily as it applies. */
 function markAdded(row, track) {
-  if (!state.queued.has(track.id)) return;
-  row.classList.add('is-added');
-  row.classList.remove('selectable');
+  const added = state.queued.has(track.id);
+  row.classList.toggle('is-added', added);
+  row.classList.toggle('selectable', !added);
   const meta = row.querySelector('.row-meta');
-  const button = meta.querySelector('.icon-btn');
-  if (button) button.remove();
-  if (!meta.querySelector('.state')) {
-    const done = el('span', 'state done');
-    done.appendChild(svgIcon(PATHS.check));
-    done.appendChild(el('span', null, 'Added'));
-    meta.appendChild(done);
+  const badge = meta.querySelector('.state');
+  const button = meta.querySelector('.add-btn');
+  if (added) {
+    if (button) button.remove();
+    if (!badge) {
+      const done = el('span', 'state done');
+      done.appendChild(svgIcon(PATHS.check));
+      done.appendChild(el('span', null, 'Added'));
+      meta.appendChild(done);
+    }
+    return;
+  }
+  if (badge) badge.remove();
+  if (!button) meta.appendChild(addControl(track));
+}
+
+/* ------------------------------------------------------------- listening */
+/* The whole song, not a sample. Thirty seconds is not enough to tell the
+   right version of a recording from the wrong one, so this plays the very
+   upload the converter would fetch, passed through the server as it arrives:
+   nothing is written to disk and nothing joins the queue.
+
+   Finding that audio takes a few seconds, so the button says so while it
+   looks, and one song plays at a time from a single element that outlives the
+   rows - re-rendering the list must not cut the music off. */
+
+function previewControl(track) {
+  const button = el('button', 'icon-btn small play-btn');
+  button.type = 'button';
+  button.dataset.playFor = track.id;
+  button.addEventListener('click', (ev) => { ev.stopPropagation(); togglePlay(track); });
+  paintPlayButton(button, playModeFor(track.id));
+  return button;
+}
+
+function playModeFor(id) {
+  if (state.preview.loadingId === id) return 'loading';
+  if (state.preview.trackId === id) return 'playing';
+  return 'idle';
+}
+
+const PLAY_LABEL = {
+  idle: 'Play the whole song',
+  loading: 'Finding the audio…',
+  playing: 'Stop playing',
+};
+
+function paintPlayButton(button, mode) {
+  button.textContent = '';
+  button.appendChild(svgIcon(mode === 'playing' ? PATHS.pause
+    : mode === 'loading' ? PATHS.spinner : PATHS.play));
+  button.classList.toggle('is-playing', mode === 'playing');
+  button.classList.toggle('is-loading', mode === 'loading');
+  button.title = PLAY_LABEL[mode];
+  button.setAttribute('aria-label', PLAY_LABEL[mode]);
+  button.setAttribute('aria-pressed', mode === 'playing' ? 'true' : 'false');
+}
+
+function paintPlayButtons() {
+  document.querySelectorAll('.play-btn').forEach((button) => {
+    paintPlayButton(button, playModeFor(button.dataset.playFor));
+  });
+}
+
+function player() {
+  if (!state.preview.audio) {
+    const audio = new Audio();
+    audio.preload = 'none';
+    audio.addEventListener('ended', () => setPlaying(null));
+    audio.addEventListener('error', () => {
+      // An error with no song playing is the teardown in stopPlaying, which
+      // clears the source on purpose; only a real failure is worth saying.
+      if (state.preview.trackId || state.preview.loadingId) {
+        toast('That stopped playing partway through.', 'error');
+      }
+      setPlaying(null);
+    });
+    state.preview.audio = audio;
+  }
+  return state.preview.audio;
+}
+
+function setPlaying(id) {
+  state.preview.trackId = id;
+  state.preview.loadingId = null;
+  paintPlayButtons();
+}
+
+function stopPlaying() {
+  const audio = state.preview.audio;
+  if (audio) {
+    audio.pause();
+    // Drop the source too, so a paused song is not left holding a connection
+    // open through the server behind the page.
+    audio.removeAttribute('src');
+    audio.load();
+  }
+  setPlaying(null);
+}
+
+async function togglePlay(track) {
+  if (state.preview.trackId === track.id) { stopPlaying(); return; }
+  if (state.preview.loadingId === track.id) return;  // already on its way
+
+  stopPlaying();
+  state.preview.loadingId = track.id;
+  paintPlayButtons();
+  try {
+    const found = await api('/api/play', { method: 'POST', body: JSON.stringify({ track }) });
+    // Another song may have been started, or the list cleared, while this one
+    // was being looked up; if so its answer is no longer wanted.
+    if (state.preview.loadingId !== track.id) return;
+    const audio = player();
+    audio.src = found.url;
+    await audio.play();
+    setPlaying(track.id);
+  } catch (err) {
+    if (state.preview.loadingId !== track.id) return;
+    setPlaying(null);
+    toast(err.message || 'Could not play that one.', 'error');
   }
 }
 
@@ -513,6 +661,31 @@ function applySnapshot(snapshot) {
   state.jobs.clear();
   (snapshot.jobs || []).forEach((job) => state.jobs.set(job.id, job));
   renderQueue();
+  syncQueued();
+}
+
+/* A job that was stopped, or that failed, is no longer holding its song: the
+   file never arrived, nothing of it reaches the USB stick, and the search row
+   has to offer it again. The server's duplicate check passes over stopped and
+   failed jobs for the same reason, so the page and the queue agree. */
+const LEFT_THE_QUEUE = new Set(['cancelled', 'error']);
+
+function queuedTrackIds() {
+  const ids = new Set();
+  state.jobs.forEach((job) => {
+    const id = job.track && job.track.id;
+    if (id && !LEFT_THE_QUEUE.has(job.state)) ids.add(id);
+  });
+  return ids;
+}
+
+function syncQueued() {
+  const next = queuedTrackIds();
+  const unchanged = next.size === state.queued.size && [...next].every((id) => state.queued.has(id));
+  state.queued = next;
+  // Progress arrives many times a second while converting. Only a change in
+  // what is actually queued is worth touching the rows for.
+  if (!unchanged) refreshAddedRows();
 }
 
 function openEventStream() {
@@ -525,6 +698,7 @@ function openEventStream() {
       const previous = state.jobs.get(payload.job.id);
       state.jobs.set(payload.job.id, payload.job);
       renderQueue();
+      syncQueued();
       if (payload.job.state === 'done' && (!previous || previous.state !== 'done')) {
         if (state.view === 'search') loadRecentActivity();
         if (state.view === 'library') loadLibrary();
@@ -532,6 +706,7 @@ function openEventStream() {
     } else if (payload.type === 'cleared') {
       (payload.ids || []).forEach((id) => state.jobs.delete(id));
       renderQueue();
+      syncQueued();
     }
   };
   source.onerror = () => { /* EventSource retries on its own */ };
@@ -1082,6 +1257,15 @@ function wireEvents() {
   document.querySelectorAll('[data-search-form]').forEach((form) => {
     form.addEventListener('submit', doSearch);
   });
+
+  const box = document.querySelector('#view-search [data-search-input]');
+  if (box) {
+    const clearIfEmpty = () => { if (!box.value.trim()) clearSearch(); };
+    box.addEventListener('input', clearIfEmpty);
+    // The little x inside a search box fires this and nothing else in some
+    // browsers, so both are needed to catch every way of emptying it.
+    box.addEventListener('search', clearIfEmpty);
+  }
   document.querySelectorAll('.tab').forEach((tab) => {
     tab.addEventListener('click', () => {
       document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('is-active', t === tab));

@@ -319,3 +319,81 @@ def test_the_event_stream_opens_with_a_snapshot_then_keeps_alive(client, monkeyp
             if len(kinds) == 2:
                 break
     assert kinds == ["snapshot", "ping"]
+# ------------------------------------------------- playing before converting
+
+def test_play_hands_back_a_token_url_and_not_the_real_one(client, monkeypatch):
+    """The resolved URL expires and is tied to this machine, so the page gets
+    a token instead - which also stops this endpoint becoming a way to make
+    the machine fetch anything at all."""
+    import harvwave.server as server
+
+    captured = {}
+
+    def fake_resolve(track):
+        captured["url"] = track.url
+        return "tok123", server.stream.Playable(
+            url="https://cdn.example.test/secret-signed-url",
+            mime="audio/mp4", duration=204.0,
+        )
+
+    monkeypatch.setattr(server.stream, "resolve", fake_resolve)
+    body = client.post("/api/play", json={"track": {
+        "id": "youtube:abc", "provider": "youtube", "title": "Blue Monday",
+        "url": "https://www.youtube.com/watch?v=abc",
+    }}).json()
+
+    assert body["url"] == "/api/play/tok123"
+    assert body["mime"] == "audio/mp4"
+    assert body["duration"] == 204.0
+    assert captured["url"] == "https://www.youtube.com/watch?v=abc"
+    assert "secret-signed-url" not in str(body)
+
+
+def test_play_resolves_a_catalogue_hit_to_the_copy_that_would_be_fetched(client, monkeypatch):
+    """Hearing one upload and converting another would defeat the point."""
+    import harvwave.server as server
+    from harvwave.sources.base import Track
+
+    def fake_find(track, **kw):
+        return Track(id=track.id, provider="youtube", title=track.title,
+                     url="https://www.youtube.com/watch?v=found", needs_resolve=False,
+                     resolved_from="youtube:the same song")
+
+    seen = {}
+
+    def fake_resolve(track):
+        seen["url"] = track.url
+        return "tok", server.stream.Playable(url="https://cdn.example.test/x")
+
+    monkeypatch.setattr(server, "resolve_audio_source", fake_find)
+    monkeypatch.setattr(server.stream, "resolve", fake_resolve)
+
+    body = client.post("/api/play", json={"track": {
+        "id": "applemusic:1", "provider": "applemusic", "title": "Blue Monday",
+        "needs_resolve": True,
+    }}).json()
+
+    assert seen["url"] == "https://www.youtube.com/watch?v=found"
+    assert body["source"] == "youtube:the same song"
+
+
+def test_play_says_so_when_there_is_no_copy_to_be_found(client, monkeypatch):
+    import harvwave.server as server
+    from harvwave.convert import ConvertError
+
+    def no_luck(track, **kw):
+        raise ConvertError("Could not find an openly streamable copy.")
+
+    monkeypatch.setattr(server, "resolve_audio_source", no_luck)
+    response = client.post("/api/play", json={"track": {
+        "id": "applemusic:1", "provider": "applemusic", "title": "Obscure",
+        "needs_resolve": True,
+    }})
+    assert response.status_code == 404
+    assert "streamable" in response.json()["detail"]
+
+
+def test_streaming_an_expired_token_asks_for_another_press(client):
+    response = client.get("/api/play/nothing-by-that-name")
+    assert response.status_code == 404
+    assert "press play again" in response.json()["detail"]

@@ -17,12 +17,13 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import fields as dataclass_fields
 from pathlib import Path
 
-from fastapi import Body, FastAPI, File, HTTPException, UploadFile
+from fastapi import Body, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import __version__, config, library, localfiles, processes, usb
+from . import __version__, config, library, localfiles, processes, stream, usb
+from .convert import ConvertError, resolve_audio_source
 from .collapse import collapse
 from .jobs import JobManager
 from .quality import PROFILES, human_duration, tool_available
@@ -59,6 +60,10 @@ class SearchRequest(BaseModel):
 class ExpandRequest(BaseModel):
     kind: str  # album | artist
     id: str
+
+
+class PlayRequest(BaseModel):
+    track: dict
 
 
 class QueueRequest(BaseModel):
@@ -274,6 +279,71 @@ def _track_payload(track: Track) -> dict:
     data["duration_label"] = human_duration(track.duration)
     data["display_artist"] = track.display_artist
     return data
+
+
+# --------------------------------------------------------------- listening
+
+@app.post("/api/play")
+def start_playing(req: PlayRequest) -> dict:
+    """Point the page at the whole song, without queueing or keeping anything.
+
+    Thirty seconds is not enough to tell the right version of a song from the
+    wrong one, so this plays the same upload the converter would fetch. The
+    bytes pass through and are never written down.
+    """
+    track = track_from_dict(req.track)
+
+    # A catalogue hit carries no audio URL, so find the upload the converter
+    # would have settled on - the point is to hear the copy that would arrive.
+    if track.needs_resolve or not track.url:
+        try:
+            track = resolve_audio_source(track)
+        except ConvertError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001
+            log.info("could not resolve %s for playing: %s", track.title, exc)
+            raise HTTPException(502, "Could not find a copy to play.") from exc
+
+    try:
+        token, playable = stream.resolve(track)
+    except stream.StreamError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+    return {
+        "url": f"/api/play/{token}",
+        "mime": playable.mime,
+        "duration": playable.duration,
+        "source": track.resolved_from or track.provider,
+    }
+
+
+@app.get("/api/play/{token}")
+def play(token: str, request: Request) -> StreamingResponse:
+    """Hand on the audio for a token from /api/play, ranges included."""
+    playable = stream.lookup(token)
+    if playable is None:
+        # The URL behind it expires; pressing play again resolves a new one.
+        raise HTTPException(404, "That is no longer playable - press play again.")
+
+    try:
+        upstream = stream.open_upstream(playable, request.headers.get("range", ""))
+    except stream.StreamError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+    # Accept-Ranges and whatever the host said about length are what let the
+    # player draw a timeline and seek within the song.
+    headers = {"Accept-Ranges": "bytes", "Cache-Control": "no-store"}
+    for name in ("Content-Range", "Content-Length"):
+        value = upstream.headers.get(name)
+        if value:
+            headers[name] = value
+
+    return StreamingResponse(
+        stream.body(upstream),
+        status_code=upstream.status_code,
+        media_type=playable.mime,
+        headers=headers,
+    )
 
 
 @app.post("/api/queue")
