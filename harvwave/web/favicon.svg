@@ -1,7 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="8" fill="#0b1220"/>
-  <rect x="0.5" y="0.5" width="31" height="31" rx="7.5" fill="none" stroke="#1e40af"/>
-  <g fill="none" stroke="#60a5fa" stroke-width="2.6" stroke-linecap="round">
-    <path d="M9 13v6"/><path d="M15 8v16"/><path d="M21 11v10"/><path d="M27 14v4"/>
+  <!-- The same mark as the app icon in packaging/harvwave.ico, so the tab and
+       the taskbar show one thing rather than two. Five bars rather than the
+       icon's seven: a favicon is only ever drawn small. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2563eb"/>
+      <stop offset="1" stop-color="#06b6d4"/>
+    </linearGradient>
+  </defs>
+  <rect width="32" height="32" rx="7" fill="url(#tile)"/>
+  <rect x="0.5" y="0.5" width="31" height="31" rx="6.5" fill="none" stroke="#ffffff" stroke-opacity="0.18"/>
+  <g fill="none" stroke="#ffffff" stroke-width="3.1" stroke-linecap="round">
+    <path d="M6.6 9v14"/><path d="M11.7 5.5v21"/><path d="M16 3.5v25"/>
+    <path d="M20.3 5.5v21"/><path d="M25.4 9v14"/>
   </g>
 </svg>
