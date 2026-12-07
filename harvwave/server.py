@@ -13,8 +13,6 @@ import platform
 import shutil
 import subprocess
 import sys
-import time
-from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import fields as dataclass_fields
 from pathlib import Path
@@ -24,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import __version__, config, library, localfiles, usb
+from . import __version__, config, library, localfiles, processes, usb
 from .collapse import collapse
 from .jobs import JobManager
 from .quality import PROFILES, human_duration, tool_available
@@ -56,11 +54,6 @@ class SearchRequest(BaseModel):
     limit: int | None = None
     # all | tracks | albums | artists - the tabs above the results
     tab: str = "all"
-
-
-class SuggestRequest(BaseModel):
-    query: str = Field(min_length=1, max_length=400)
-    limit: int = Field(default=8, ge=1, le=15)
 
 
 class ExpandRequest(BaseModel):
@@ -244,57 +237,6 @@ def search(req: SearchRequest) -> dict:
     }
 
 
-# A typeahead asks for the same few prefixes over and over as someone types,
-# pauses and backspaces, while Apple rate-limits this endpoint at roughly 20
-# calls a minute. Repeat terms are therefore answered from memory.
-_SUGGEST_TTL = 300.0
-_SUGGEST_MAX = 120
-_suggest_cache: "OrderedDict[tuple[str, str], tuple[float, dict]]" = OrderedDict()
-
-
-@app.post("/api/suggest")
-def suggest(req: SuggestRequest) -> dict:
-    """Catalogue hints for the search box, as the phrase is being typed.
-
-    This is a convenience, not a search: anything that goes wrong - a rate
-    limit, no network, Apple switched off in Settings - hands back an empty
-    list, because a dropdown that reports errors while you type is worse than
-    one that stays out of the way.
-    """
-    query = req.query.strip()
-    empty = {"query": query, "tracks": [], "albums": [], "artists": []}
-    # Suggestions start from the very first letter. A pasted link is not a
-    # phrase to suggest against, though - it is already the answer.
-    if not query or query.startswith(("http://", "https://")):
-        return empty
-
-    settings = get_settings()
-    if "applemusic" not in (settings.providers or DEFAULT_PROVIDERS):
-        return empty
-
-    key = (query.casefold(), settings.apple_country)
-    now = time.monotonic()
-    cached = _suggest_cache.get(key)
-    if cached and now - cached[0] < _SUGGEST_TTL:
-        _suggest_cache.move_to_end(key)
-        return cached[1]
-
-    try:
-        found = apple.suggest(query, req.limit, settings.apple_country)
-    except SearchError as exc:
-        log.debug("suggest for %r came back empty: %s", query, exc)
-        return empty
-    except Exception as exc:  # noqa: BLE001
-        log.debug("suggest for %r failed: %s", query, exc)
-        return empty
-
-    payload = {**empty, **found}
-    _suggest_cache[key] = (now, payload)
-    while len(_suggest_cache) > _SUGGEST_MAX:
-        _suggest_cache.popitem(last=False)
-    return payload
-
-
 @app.post("/api/expand")
 def expand_collection(req: ExpandRequest) -> dict:
     """Turn an album or artist from the catalogue into queueable tracks."""
@@ -426,11 +368,20 @@ def open_folder(payload: dict = Body(default={})) -> dict:
     if not target.exists():
         raise HTTPException(404, f"{target} does not exist yet.")
     system = platform.system()
-    opener = {"Darwin": "open", "Windows": "explorer"}.get(system, "xdg-open")
-    if not shutil.which(opener) and system != "Windows":
+    if system == "Windows":
+        # The shell's own "open", rather than starting explorer ourselves: no
+        # process of ours means no console window flashing up with it.
+        try:
+            os.startfile(str(target))
+        except OSError as exc:
+            raise HTTPException(500, f"Could not open the folder: {exc}") from exc
+        return {"opened": str(target)}
+
+    opener = {"Darwin": "open"}.get(system, "xdg-open")
+    if not shutil.which(opener):
         raise HTTPException(501, "No file manager available on this machine.")
     try:
-        subprocess.Popen([opener, str(target)], start_new_session=True)
+        processes.popen([opener, str(target)], start_new_session=True)
     except OSError as exc:
         raise HTTPException(500, f"Could not open the folder: {exc}") from exc
     return {"opened": str(target)}
@@ -504,6 +455,33 @@ def _picker_python() -> str:
     return str(exe)
 
 
+# A packaged desktop build has no Python to spawn - sys.executable is the app
+# itself, and launching that would open a second HarvWave - so the window it
+# runs in registers its own native chooser here instead.
+_folder_picker = None
+
+
+def set_folder_picker(picker) -> None:
+    """Use `picker(title, start)` for Browse instead of spawning a dialog.
+
+    It returns the chosen folder, or something falsy if the person cancelled.
+    """
+    global _folder_picker
+    _folder_picker = picker
+
+
+def _picked(chosen: str) -> dict:
+    if not chosen:
+        return {"available": True, "cancelled": True}
+    target = Path(chosen).expanduser()
+    return {
+        "available": True,
+        "cancelled": False,
+        "path": str(target),
+        "writable": os.access(target, os.W_OK) if target.is_dir() else False,
+    }
+
+
 @app.post("/api/pick-folder")
 def pick_folder(payload: dict = Body(default={})) -> dict:
     """Open the desktop's own folder chooser and report what was picked.
@@ -521,13 +499,17 @@ def pick_folder(payload: dict = Body(default={})) -> dict:
     if not Path(start).expanduser().is_dir():
         start = str(Path.home())
 
-    creation = 0
-    if os.name == "nt":  # CREATE_NO_WINDOW
-        creation = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    if _folder_picker is not None:
+        try:
+            return _picked((_folder_picker(title, start) or "").strip())
+        except Exception as exc:  # noqa: BLE001 - Browse must not take the app down
+            log.debug("the window's own folder chooser failed: %s", exc)
+            return {"available": False, "reason": "The folder chooser could not be opened."}
+
     try:
-        done = subprocess.run(
+        done = processes.run(
             [_picker_python(), "-I", "-c", _PICKER_SCRIPT, title, start],
-            capture_output=True, text=True, timeout=_PICKER_TIMEOUT, creationflags=creation,
+            capture_output=True, text=True, timeout=_PICKER_TIMEOUT,
         )
     except subprocess.TimeoutExpired:
         raise HTTPException(504, "The folder chooser was left open too long.") from None
@@ -542,18 +524,7 @@ def pick_folder(payload: dict = Body(default={})) -> dict:
         log.debug("folder chooser exited %s: %s", done.returncode, (done.stderr or "").strip()[:400])
         return {"available": False, "reason": "The folder chooser could not be opened."}
 
-    chosen = (done.stdout or "").strip()
-    if not chosen:
-        return {"available": True, "cancelled": True}
-
-    target = Path(chosen).expanduser()
-    return {
-        "available": True,
-        "cancelled": False,
-        "path": str(target),
-        "writable": os.access(target, os.W_OK) if target.is_dir() else False,
-    }
-
+    return _picked((done.stdout or "").strip())
 
 @app.delete("/api/library/entry")
 def library_forget(key: str, delete_file: bool = False) -> dict:

@@ -12,10 +12,6 @@ const state = {
   layouts: {},
   activeProviders: new Set(),
   searching: false,
-  suggest: [],
-  suggestIndex: -1,
-  suggestAbort: null,
-  suggestCache: null,
   view: 'search',
   tab: 'all',
   lastQuery: '',
@@ -301,7 +297,6 @@ const providerLabel = (key) => {
 
 async function doSearch(event, query) {
   if (event && event.preventDefault) event.preventDefault();
-  closeSuggest();
   const text = (query !== undefined ? query : currentSearchText()).trim();
   if (!text || state.searching) return;
   state.searching = true;
@@ -353,214 +348,6 @@ function currentSearchText() {
   if (visible && visible.value.trim()) return visible.value;
   const any = [...document.querySelectorAll('[data-search-input]')].find((i) => i.value.trim());
   return any ? any.value : '';
-}
-
-/* ---------------------------------------------------------- suggestions */
-/* Catalogue hints while the phrase is still being typed, so the right song
-   can be picked without spelling its full name out and pressing Search. */
-
-const searchInput = () => document.querySelector('#view-search [data-search-input]');
-
-function closeSuggest() {
-  const box = $('suggest');
-  box.hidden = true;
-  box.textContent = '';
-  state.suggest = [];
-  state.suggestIndex = -1;
-  const input = searchInput();
-  if (input) {
-    input.setAttribute('aria-expanded', 'false');
-    input.removeAttribute('aria-activedescendant');
-  }
-}
-
-async function loadSuggestions(text) {
-  const query = (text || '').trim();
-  // Every letter narrows, from the first one. A pasted link is already the
-  // answer, though, rather than a phrase to narrow.
-  if (!query || /^https?:\/\//i.test(query)) { closeSuggest(); return; }
-  // Only the newest question matters; the ones typed over are dropped.
-  if (state.suggestAbort) state.suggestAbort.abort();
-  const controller = new AbortController();
-  state.suggestAbort = controller;
-  try {
-    const data = await api('/api/suggest', {
-      method: 'POST',
-      body: JSON.stringify({ query }),
-      signal: controller.signal,
-    });
-    const input = searchInput();
-    if (controller.signal.aborted || !input || input.value.trim() !== query) return;
-    renderSuggest(data);
-  } catch (err) {
-    if (err.name !== 'AbortError') closeSuggest();
-  }
-}
-
-function suggestRows(data) {
-  const rows = [];
-  (data.tracks || []).forEach((t) => rows.push({
-    kind: 'track', title: t.title, query: t.query, thumbnail: t.thumbnail, label: 'Song',
-    sub: [t.artist, t.album, t.year].filter(Boolean).join(' · '),
-  }));
-  (data.albums || []).forEach((a) => rows.push({
-    kind: 'album', id: a.id, title: a.title, artist: a.artist, thumbnail: a.thumbnail, label: 'Album',
-    sub: [a.artist, a.year, a.track_count ? a.track_count + ' tracks' : ''].filter(Boolean).join(' · '),
-  }));
-  (data.artists || []).forEach((a) => rows.push({
-    kind: 'artist', id: a.id, title: a.title, artist: a.artist, thumbnail: '', label: 'Artist',
-    sub: a.genre || 'Artist',
-  }));
-  return rows;
-}
-
-function renderSuggest(data) {
-  const rows = suggestRows(data);
-  if (!rows.length) {
-    // Apple matches whole terms, so a half-typed word ("metric hel") often
-    // comes back with nothing at all. Narrowing the last good answer keeps
-    // the list alive instead of blanking it in the middle of a word.
-    if (!narrowSuggest(data.query)) closeSuggest();
-    return;
-  }
-  // Remember the answer and the phrase it came from, so the next letters can
-  // narrow it on the spot instead of waiting for the catalogue again. Only a
-  // real answer is worth remembering; an empty one would erase this.
-  state.suggestCache = { query: (data.query || '').trim().toLowerCase(), rows };
-  drawSuggest(rows);
-}
-
-/* Each letter narrows what is already on screen, the moment it is typed, and
-   again whenever the catalogue has nothing for a part-typed word. This is what
-   makes the list keep up with the typing rather than trail a word behind it.
-   Returns whether it had anything to show. */
-function narrowSuggest(text) {
-  const query = (text || '').trim().toLowerCase();
-  const cache = state.suggestCache;
-  if (!query || !cache || !cache.rows.length || !query.startsWith(cache.query)) return false;
-  const words = query.split(/\s+/).filter(Boolean);
-  const rows = cache.rows.filter((row) => {
-    // sub already carries artist, album and year; title alone would miss them.
-    const hay = [row.title, row.sub].filter(Boolean).join(' ').toLowerCase();
-    return words.every((word) => hay.includes(word));
-  });
-  // Nothing left locally does not mean nothing exists - the catalogue knows
-  // far more than the handful of rows on screen - so say so and change nothing.
-  if (!rows.length) return false;
-  drawSuggest(rows);
-  return true;
-}
-
-function drawSuggest(rows) {
-  const box = $('suggest');
-  box.textContent = '';
-  state.suggest = rows;
-  state.suggestIndex = -1;
-
-  rows.forEach((row, index) => {
-    const item = el('button', 'suggest-item');
-    item.type = 'button';
-    item.id = 'suggest-' + index;
-    item.setAttribute('role', 'option');
-    item.setAttribute('aria-selected', 'false');
-    item.tabIndex = -1;
-
-    if (row.thumbnail) {
-      item.appendChild(artFor(row));
-    } else {
-      const art = el('div', 'art art-empty');
-      if (row.kind === 'track') art.textContent = '♪';
-      else art.appendChild(svgIcon(row.kind === 'artist' ? PATHS.artist : PATHS.album));
-      item.appendChild(art);
-    }
-
-    const main = el('div', 'suggest-main');
-    main.appendChild(el('div', 'suggest-title', row.title));
-    if (row.sub) main.appendChild(el('div', 'suggest-sub', row.sub));
-    item.appendChild(main);
-    item.appendChild(el('span', 'suggest-kind', row.label));
-
-    // mousedown would otherwise blur the input and close the list before the
-    // click ever landed on the row.
-    item.addEventListener('mousedown', (ev) => ev.preventDefault());
-    item.addEventListener('click', () => pickSuggest(row));
-    item.addEventListener('mousemove', () => highlightSuggest(index));
-    box.appendChild(item);
-  });
-
-  const hint = el('div', 'suggest-hint');
-  hint.appendChild(el('span', null, '↑↓ to choose, Enter to take it'));
-  hint.appendChild(el('span', null, 'Esc to dismiss'));
-  box.appendChild(hint);
-
-  box.hidden = false;
-  const input = searchInput();
-  if (input) input.setAttribute('aria-expanded', 'true');
-}
-
-function highlightSuggest(index) {
-  const items = [...$('suggest').querySelectorAll('.suggest-item')];
-  if (!items.length) return;
-  const next = ((index % items.length) + items.length) % items.length;
-  state.suggestIndex = next;
-  items.forEach((node, i) => {
-    const on = i === next;
-    node.classList.toggle('is-active', on);
-    node.setAttribute('aria-selected', on ? 'true' : 'false');
-    if (on) node.scrollIntoView({ block: 'nearest' });
-  });
-  const input = searchInput();
-  if (input) input.setAttribute('aria-activedescendant', items[next].id);
-}
-
-function moveSuggest(delta) {
-  // From "nothing chosen", down goes to the first row and up to the last.
-  const base = state.suggestIndex < 0 ? (delta > 0 ? -1 : 0) : state.suggestIndex;
-  highlightSuggest(base + delta);
-}
-
-function pickSuggest(row) {
-  closeSuggest();
-  if (!row) return;
-  if (row.kind === 'track') {
-    // The full name is what the sources need to match the right recording.
-    doSearch(null, row.query);
-    return;
-  }
-  // An album or an artist is a catalogue thing, so go straight into its
-  // tracks rather than searching for the words.
-  const input = searchInput();
-  if (input) input.value = row.title;
-  state.lastQuery = row.title;
-  showView('search');
-  $('search-tabs').hidden = false;
-  $('recent-block').hidden = true;
-  expandCollection({ kind: row.kind, id: row.id, title: row.title, artist: row.artist || '' });
-}
-
-function suggestKeydown(ev) {
-  const open = !$('suggest').hidden && state.suggest.length > 0;
-  if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
-    if (!open) return;
-    ev.preventDefault();
-    moveSuggest(ev.key === 'ArrowDown' ? 1 : -1);
-    return;
-  }
-  if (ev.key === 'Enter') {
-    // A highlighted row wins; otherwise Enter submits the form as it always did.
-    if (open && state.suggestIndex >= 0) {
-      ev.preventDefault();
-      pickSuggest(state.suggest[state.suggestIndex]);
-    } else {
-      closeSuggest();
-    }
-    return;
-  }
-  if (ev.key === 'Escape' && open) {
-    ev.preventDefault();
-    ev.stopPropagation();  // the window handler would close other things too
-    closeSuggest();
-  }
 }
 
 function renderResults() {
@@ -1294,27 +1081,6 @@ function wireEvents() {
   });
   document.querySelectorAll('[data-search-form]').forEach((form) => {
     form.addEventListener('submit', doSearch);
-  });
-
-  // The search box narrows as it is typed. Every letter re-filters what is
-  // already on screen straight away; the catalogue call is debounced behind
-  // that, because Apple rate-limits at roughly 20 calls a minute.
-  const box = searchInput();
-  if (box) {
-    const ask = debounce(loadSuggestions, 200);
-    box.addEventListener('input', () => {
-      if (!box.value.trim()) { closeSuggest(); return; }
-      narrowSuggest(box.value);
-      ask(box.value);
-    });
-    box.addEventListener('keydown', suggestKeydown);
-    box.addEventListener('focus', () => loadSuggestions(box.value));
-    // A click on a row keeps focus (its mousedown is cancelled), so a real
-    // blur means attention went elsewhere and the list should go.
-    box.addEventListener('blur', () => setTimeout(closeSuggest, 120));
-  }
-  document.addEventListener('click', (ev) => {
-    if (!ev.target.closest('.searchbar-wrap')) closeSuggest();
   });
   document.querySelectorAll('.tab').forEach((tab) => {
     tab.addEventListener('click', () => {

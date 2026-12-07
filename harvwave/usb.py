@@ -11,6 +11,8 @@ from pathlib import Path
 
 from .names import fat32_safe, sanitize
 
+from . import processes
+
 log = logging.getLogger(__name__)
 
 LAYOUTS = {
@@ -65,11 +67,11 @@ def _filesystem(path: Path) -> str:
     system = platform.system()
     try:
         if system == "Linux":
-            out = subprocess.run(["findmnt", "-n", "-o", "FSTYPE", "--target", str(path)],
+            out = processes.run(["findmnt", "-n", "-o", "FSTYPE", "--target", str(path)],
                                  capture_output=True, text=True, timeout=10).stdout.strip()
             return out
         if system == "Darwin":
-            out = subprocess.run(["diskutil", "info", str(path)], capture_output=True, text=True, timeout=10).stdout
+            out = processes.run(["diskutil", "info", str(path)], capture_output=True, text=True, timeout=10).stdout
             for line in out.splitlines():
                 if "File System Personality" in line:
                     return line.split(":", 1)[1].strip()
@@ -105,7 +107,7 @@ def _volumes_macos() -> list[dict]:
 def _volumes_windows() -> list[dict]:
     out: list[dict] = []
     try:
-        proc = subprocess.run(
+        proc = processes.run(
             ["powershell", "-NoProfile", "-Command",
              "Get-Volume | Where-Object {$_.DriveType -eq 'Removable' -and $_.DriveLetter} |"
              " ForEach-Object { \"$($_.DriveLetter)|$($_.FileSystemLabel)|$($_.FileSystem)|$($_.SizeRemaining)\" }"],
@@ -230,8 +232,8 @@ def _flush(path: Path) -> None:
     """Ask the OS to flush writes, so pulling the stick out is safe sooner."""
     try:
         if platform.system() == "Linux":
-            subprocess.run(["sync", "-f", str(path)], timeout=120, check=False)
+            processes.run(["sync", "-f", str(path)], timeout=120, check=False)
         elif platform.system() == "Darwin":
-            subprocess.run(["sync"], timeout=120, check=False)
+            processes.run(["sync"], timeout=120, check=False)
     except (subprocess.SubprocessError, OSError):
         pass

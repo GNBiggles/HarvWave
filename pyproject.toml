@@ -21,9 +21,15 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
+# The window the desktop app runs in. Only needed for that; the server and
+# the command line work without it.
+desktop = ["pywebview>=5.0"]
+# What packaging/build.ps1 needs to turn the above into an installer.
+packaging = ["pywebview>=5.0", "pyinstaller>=6.10"]
 
 [project.scripts]
 harvwave = "harvwave.cli:main"
+harvwave-desktop = "harvwave.desktop:main"
 
 [tool.setuptools.packages.find]
 include = ["harvwave*"]
