@@ -418,7 +418,7 @@ def usb_export(req: ExportRequest) -> dict:
             subfolder=req.subfolder,
             ascii_only=req.ascii_only,
         )
-    except (FileNotFoundError, OSError) as exc:
+    except (FileNotFoundError, OSError, ValueError) as exc:
         raise HTTPException(400, str(exc)) from exc
     return {
         "copied": len(result.copied),

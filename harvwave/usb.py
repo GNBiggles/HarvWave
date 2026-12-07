@@ -147,10 +147,37 @@ def export(
     root = target / sanitize(subfolder, ascii_only=True) if subfolder else target
     root.mkdir(parents=True, exist_ok=True)
 
-    existing = [p for p in files if Path(p).is_file()]
-    missing = [str(p) for p in files if not Path(p).is_file()]
+    # The same file can reach here twice: queue a song again after clearing
+    # the list and it finishes as a second job with the same output path. With
+    # track numbers on, the second copy lands beside the first under a new name
+    # instead of overwriting it, so one song becomes two on the stick.
+    existing: list[Path] = []
+    missing: list[str] = []
+    seen: set[Path] = set()
+    for item in files:
+        path = Path(item)
+        key = path.resolve()
+        if key in seen:
+            continue
+        seen.add(key)
+        if path.is_file():
+            existing.append(path)
+        else:
+            missing.append(str(item))
     for m in missing:
         result.failed.append({"file": m, "error": "file no longer exists"})
+
+    # Copying the library into the folder it already lives in is never what
+    # "copy to USB" means, and it is an easy destination to pick by accident -
+    # the output folder is the one the Browse button opens on. Left to run, the
+    # track-number prefix puts a second copy of every song next to the first.
+    here = root.resolve()
+    if any(path.resolve().parent == here for path in existing):
+        raise ValueError(
+            "That is the folder your music is already in, so copying there would "
+            "leave a second, numbered copy of every song beside the first. Choose "
+            "your USB drive instead."
+        )
 
     total = sum(Path(p).stat().st_size for p in existing)
     free = _free_space(root)
